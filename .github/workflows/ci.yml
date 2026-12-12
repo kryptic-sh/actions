@@ -1,0 +1,179 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group:
+    ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref
+    }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  actionlint:
+    name: actionlint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Built from a version-pinned module, verified by the Go checksum
+      # database, rather than a third-party action.
+      - name: Install actionlint
+        run: go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+      - name: Lint workflows
+        run: |
+          "$(go env GOPATH)/bin/actionlint" -color .github/workflows/*.yml
+
+  shellcheck:
+    name: shellcheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check every script
+        run: shellcheck crates-publish/*.sh github-release/*.sh tests/*.sh
+
+  # The script's own logic against a local crates.io stand-in: ordering,
+  # checksums, the 429 timestamp and the re-run.
+  test-crates-publish-script:
+    name: test crates-publish script
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Several -p in one package/publish needs a recent cargo.
+      - name: Update Rust
+        run: rustup update --no-self-update stable
+      - run: tests/crates-publish.sh
+
+  test-github-release-script:
+    name: test github-release script
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: tests/github-release.sh
+
+  # The actions themselves, as a caller runs them, in dry-run mode. crates.io
+  # is queried read-only.
+  selftest-crates-publish:
+    name: self-test crates-publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Several -p in one package/publish needs a recent cargo.
+      - name: Update Rust
+        run: rustup update --no-self-update stable
+      - id: dry
+        uses: ./crates-publish
+        with:
+          dry-run: 'true'
+          working-directory: tests/fixtures/crates/workspace
+      # That a dry run never publishes is checked in tests/crates-publish.sh,
+      # where a cargo shim records any publish it is asked for.
+      - name: Check the order
+        env:
+          ORDER: ${{ steps.dry.outputs.order }}
+          WANT: kryptic-actions-fixture-core kryptic-actions-fixture-app
+        run: test "$ORDER" = "$WANT"
+      - id: reversed
+        continue-on-error: true
+        uses: ./crates-publish
+        with:
+          dry-run: 'true'
+          crates: kryptic-actions-fixture-app kryptic-actions-fixture-core
+          working-directory: tests/fixtures/crates/workspace
+      - name: Check the reversed order was refused
+        env:
+          OUTCOME: ${{ steps.reversed.outcome }}
+        run: test "$OUTCOME" = failure
+
+  selftest-github-release:
+    name: self-test github-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: good
+        uses: ./github-release
+        with:
+          tag: v1.0.0
+          changelog: tests/fixtures/changelog/CHANGELOG.md
+          files: |
+            LICENSE
+            tests/fixtures/changelog/*.md
+          dry-run: 'true'
+      - id: missing
+        continue-on-error: true
+        uses: ./github-release
+        with:
+          tag: v2.0.0
+          changelog: tests/fixtures/changelog/CHANGELOG.md
+          dry-run: 'true'
+      - id: empty
+        continue-on-error: true
+        uses: ./github-release
+        with:
+          tag: v0.9.0
+          changelog: tests/fixtures/changelog/CHANGELOG.md
+          dry-run: 'true'
+      - id: notag
+        continue-on-error: true
+        uses: ./github-release
+        with:
+          tag: '1.0.0'
+          changelog: tests/fixtures/changelog/CHANGELOG.md
+          dry-run: 'true'
+      - name: Check the good case passed and the bad ones were refused
+        env:
+          GOOD: ${{ steps.good.outcome }}
+          MISSING: ${{ steps.missing.outcome }}
+          EMPTY: ${{ steps.empty.outcome }}
+          NOTAG: ${{ steps.notag.outcome }}
+        run: |
+          test "$GOOD" = success
+          test "$MISSING" = failure
+          test "$EMPTY" = failure
+          test "$NOTAG" = failure
+
+  ci-result:
+    name: CI result
+    needs:
+      - actionlint
+      - shellcheck
+      - test-crates-publish-script
+      - test-github-release-script
+      - selftest-crates-publish
+      - selftest-github-release
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          if ! echo "$NEEDS" | jq -e 'all(.[]; .result == "success")' >/dev/null; then
+            echo "A required check failed or was cancelled"
+            exit 1
+          fi
+          echo "Every check passed"

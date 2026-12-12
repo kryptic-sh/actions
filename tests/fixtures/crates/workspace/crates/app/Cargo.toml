@@ -1,0 +1,10 @@
+[package]
+name = "kryptic-actions-fixture-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Fixture crate for kryptic-sh/actions self-tests; never published."
+
+[dependencies]
+kryptic-actions-fixture-core = { version = "0.1.0", path = "../core" }

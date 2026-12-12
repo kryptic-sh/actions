@@ -1,0 +1,48 @@
+name: crates-publish
+description: >-
+  Publish a Cargo workspace's crates to crates.io in dependency order, safely
+  re-runnable, with rate-limit retries and a wait for the sparse index.
+author: kryptic-sh
+
+inputs:
+  token:
+    description: crates.io API token. Required unless dry-run is true.
+    required: false
+    default: ''
+  dry-run:
+    description: >-
+      Rehearse: package and verify every crate and check crates.io read-only,
+      but publish nothing.
+    required: false
+    default: 'false'
+  crates:
+    description: >-
+      Whitespace-separated crate names in publish order. Default: the
+      workspace's publishable members in dependency order.
+    required: false
+    default: ''
+  working-directory:
+    description: Directory holding the workspace's Cargo.toml.
+    required: false
+    default: '.'
+
+outputs:
+  published:
+    description: Space-separated crates published by this run.
+    value: ${{ steps.publish.outputs.published }}
+  order:
+    description:
+      Space-separated crates in the order they are (or would be) published.
+    value: ${{ steps.publish.outputs.order }}
+
+runs:
+  using: composite
+  steps:
+    - id: publish
+      shell: bash
+      env:
+        INPUT_TOKEN: ${{ inputs.token }}
+        INPUT_DRY_RUN: ${{ inputs.dry-run }}
+        INPUT_CRATES: ${{ inputs.crates }}
+        INPUT_WORKING_DIRECTORY: ${{ inputs.working-directory }}
+      run: bash "${{ github.action_path }}/publish.sh"
