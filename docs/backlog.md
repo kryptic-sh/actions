@@ -11,8 +11,6 @@ item ships, delete it here rather than marking it done (`CHANGELOG.md` and
   possibly `rust-setup`, `cargo-deny`, `cargo-audit`, `machete`, `miri` and
   `ci-verdict`. This repo's CI has its own small verdict job (`ci-result`); a
   shared `ci-verdict` action would replace it.
-- **First release.** No tag exists yet; callers cannot pin `@vX.Y.Z` until the
-  first cut (BCTP) and its CI run are green.
 
 ## Decisions for the owner
 
@@ -26,13 +24,11 @@ item ships, delete it here rather than marking it done (`CHANGELOG.md` and
   `CARGO_REGISTRY_TOKEN` and the like.
 - **Whether check actions** (`cargo-deny`, `cargo-audit`, `machete`, `miri`) are
   in scope here at all.
-- **Wave order for migrating the existing repos** onto these actions.
+- **Wave order for migrating the existing repos** onto these actions, which
+  includes pointing each org caller at `@v0.1.0`.
 
 ## Coverage gaps
 
-- **`[Unreleased]` link in `CHANGELOG.md`** points at `commits/main` because no
-  tag exists to compare against. The first cut repoints it at
-  `compare/vX.Y.Z...HEAD` and adds the version's own link.
 - **`github-release` skips the tag-matches-`GITHUB_SHA` check in a dry run.**
   The CI self-test runs on a branch with no `v1.0.0` tag, so the check would
   fail it. Only a real run is guarded; decide whether a dry run should warn

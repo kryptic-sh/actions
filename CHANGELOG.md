@@ -8,17 +8,41 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-13
+
 ### Added
 
-- `crates-publish`: publishes a Cargo workspace to crates.io in dependency
-  order. Skips a version already published only when its checksum matches the
-  local package (and refuses a yanked one), retries a 429 by the server's
-  timestamp, and waits for the sparse index before publishing dependents. Inputs
-  `token`, `dry-run`, `crates` (any whitespace, newlines included),
-  `working-directory`; outputs `published` and `order`.
-- `github-release`: creates a GitHub release whose body is the changelog's
-  `## [X.Y.Z]` section for the tag, failing when it is missing, empty or
-  duplicated. Inputs `tag`, `changelog`, `files`, `token`, `overwrite` (replace
-  assets already on the release on a re-run), `dry-run`.
+- `crates-publish`: publishes a Cargo workspace's crates to crates.io in
+  dependency order. Members with `publish = false` or a registry list without
+  crates.io are left out, and dev-dependencies do not count as ordering edges.
+  Fails on a dependency cycle. Before publishing anything it packages every
+  crate (`cargo package --locked --no-verify`; `cargo publish` builds each one
+  as it uploads) and compares each version already on crates.io with the local
+  `.crate`: a matching checksum is skipped on a re-run, a different checksum or
+  a yanked version fails the run. A 429 is retried after the time the server
+  names (6 attempts in all), or after 660 seconds when it names none, and after
+  each upload it waits up to 600 seconds for the sparse index to list the
+  version before publishing dependents. Needs a Linux runner (GNU `date`,
+  bash 4) and cargo 1.90 or later. Inputs: `token` (required unless `dry-run`),
+  `dry-run` (package, verify and check crates.io read-only, publish nothing),
+  `crates` (publish order, separated by any whitespace, newlines included; each
+  must be a publishable member, listed once and after its dependencies; default:
+  every publishable member in dependency order), `working-directory` (default
+  `.`). Outputs: `published` (crates this run uploaded, kept up to date if a
+  later crate fails) and `order` (the crates in the order they are, or would be,
+  published).
+- `github-release`: creates a GitHub release for a `vX.Y.Z` tag whose body is
+  the changelog's `## [X.Y.Z]` section, failing when that section is missing,
+  empty or duplicated. A tag with a hyphen (`v1.2.3-rc1`) is a prerelease. In a
+  real run, fails when the tag is not the commit the workflow runs for. On a
+  re-run the existing release gets its notes refreshed and missing files
+  attached; an asset already on it fails the run unless `overwrite` is set.
+  Attached files come from shell globs, and a glob that matches nothing or two
+  files with one name fail the run. Needs a Linux runner (bash 4, GNU `sed`).
+  Inputs: `tag` (default `github.ref_name`), `changelog` (default
+  `CHANGELOG.md`), `files` (newline-separated globs; `**`, `~` and `$VAR` are
+  not expanded), `token` (default `github.token`, needs contents write),
+  `overwrite`, `dry-run` (print the body and file list, create nothing).
 
-[Unreleased]: https://github.com/kryptic-sh/actions/commits/main
+[Unreleased]: https://github.com/kryptic-sh/actions/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/kryptic-sh/actions/releases/tag/v0.1.0

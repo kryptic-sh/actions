@@ -5,7 +5,6 @@
 its phase file, with its status. Open decisions and deferred work live in the
 [backlog](../backlog.md).
 
-- [01 — `crates-publish` and `github-release`, with CI self-tests](01-crates-publish-and-github-release.md)
-  — built, awaiting release
+- 01 — `crates-publish` and `github-release`, with CI self-tests — done (v0.1.0)
 - Later phases (packaging actions, release verification, shared checks) are kept
   by the tmxr session and are listed in the backlog until they are planned here.
