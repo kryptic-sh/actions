@@ -71,10 +71,11 @@ tracked `Cargo.lock` works: `--locked` does not require one.
 
 ### Outputs
 
-| Output      | Meaning                                                                           |
-| ----------- | --------------------------------------------------------------------------------- |
-| `published` | Space-separated crates this run published (not the ones it skipped).              |
-| `order`     | Space-separated crates in the order they are published, or would be in a dry run. |
+| Output      | Meaning                                                                                                                                          |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `published` | Space-separated crates this run published (not the ones it skipped).                                                                             |
+| `order`     | Space-separated crates in the order they are published, or would be in a dry run.                                                                |
+| `rehearsed` | Space-separated. Empty in a real run. In a dry run, the crates rehearsed, in order; crates whose version is already on crates.io are not listed. |
 
 ## github-release
 
@@ -119,12 +120,12 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@<sha> # vX.Y.Z
-      - uses: kryptic-sh/actions/github-release@v0.1.0
+      - uses: kryptic-sh/actions/github-release@v0.1.1
         with:
           files: |
             dist/*.tar.gz
             dist/SHA256SUMS
-      - uses: kryptic-sh/actions/crates-publish@v0.1.0
+      - uses: kryptic-sh/actions/crates-publish@v0.1.1
         with:
           token: ${{ secrets.CARGO_REGISTRY_TOKEN }}
 ```
@@ -144,7 +145,7 @@ rehearse-release:
     contents: read
   steps:
     - uses: actions/checkout@<sha> # vX.Y.Z
-    - uses: kryptic-sh/actions/crates-publish@v0.1.0
+    - uses: kryptic-sh/actions/crates-publish@v0.1.1
       with:
         dry-run: 'true'
 ```

@@ -25,7 +25,7 @@ item ships, delete it here rather than marking it done (`CHANGELOG.md` and
 - **Whether check actions** (`cargo-deny`, `cargo-audit`, `machete`, `miri`) are
   in scope here at all.
 - **Wave order for migrating the existing repos** onto these actions, which
-  includes pointing each org caller at `@v0.1.0`.
+  includes pointing each org caller at the latest tag (v0.1.1 now).
 
 ## Coverage gaps
 
@@ -58,8 +58,10 @@ item ships, delete it here rather than marking it done (`CHANGELOG.md` and
 - actionlint does not read `action.yml` files, so the composite actions' own
   YAML is covered only by the self-tests running them.
 - The self-tests query crates.io read-only for the fixture crate names
-  (`kryptic-actions-fixture-*`). If anyone registers those names, the dry runs
-  fail on a checksum mismatch.
+  (`kryptic-actions-fixture-*`). If anyone registers those names, a dry run
+  leaves them out and rehearses nothing; the self-test checks the `rehearsed`
+  output against the fixture's two crates, so it fails loudly instead of passing
+  vacuously.
 - **A dry run's dependent of an already-published crate is not tested.** The
   fixture's crates are not on the real crates.io, so rehearsing `app` with
   `core` left out fails in cargo's own resolution

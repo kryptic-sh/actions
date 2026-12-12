@@ -93,6 +93,13 @@ jobs:
           ORDER: ${{ steps.dry.outputs.order }}
           WANT: kryptic-actions-fixture-core kryptic-actions-fixture-app
         run: test "$ORDER" = "$WANT"
+      # A dry run leaves out a version already on crates.io, so this fails
+      # loudly if someone registers the fixture names and nothing is rehearsed.
+      - name: Check both crates were rehearsed
+        env:
+          REHEARSED: ${{ steps.dry.outputs.rehearsed }}
+          WANT: kryptic-actions-fixture-core kryptic-actions-fixture-app
+        run: test "$REHEARSED" = "$WANT"
       - id: reversed
         continue-on-error: true
         uses: ./crates-publish

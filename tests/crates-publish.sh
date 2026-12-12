@@ -129,6 +129,7 @@ reset_shims() {
 run_script INPUT_DRY_RUN=true || fail "dry run on the fixture"
 [ "$(output_of order)" = "$core $app" ] || fail "order is '$(output_of order)', want '$core $app'"
 [ -z "$(output_of published)" ] || fail "a dry run reported published crates"
+[ "$(output_of rehearsed)" = "$core $app" ] || fail "rehearsed is '$(output_of rehearsed)', want '$core $app'"
 # The shim records every real publish: a dry run must not have asked for one.
 [ ! -e "$scratch/publish-calls" ] || fail "a dry run called cargo publish"
 grep -qF "Dry run: nothing published." "$out" || fail "dry run did not finish"
@@ -164,6 +165,7 @@ grep -qF "::notice::${app} 0.1.0 is already on crates.io; a dry run cannot rehea
 # The crate still to publish is rehearsed; the published one is not.
 grep -qF "Uploading ${core} v0.1.0" "$out" || fail "dry run did not rehearse ${core}"
 grep -qF "Uploading ${app} " "$out" && fail "dry run rehearsed the published ${app}" || true
+[ "$(output_of rehearsed)" = "$core" ] || fail "rehearsed is '$(output_of rehearsed)', want '$core'"
 echo "ok: dry run leaves a published version out"
 
 # 4b. Every crate published with other checksums: the dry run succeeds with
@@ -172,6 +174,7 @@ index_entry "$core" deadbeef
 run_script INPUT_DRY_RUN=true || fail "dry run with every crate published"
 [ "$(output_of order)" = "$core $app" ] || fail "order is '$(output_of order)' with every crate published"
 grep -qF "Dry run: nothing published." "$out" || fail "dry run with every crate published did not finish"
+[ -z "$(output_of rehearsed)" ] || fail "rehearsed is '$(output_of rehearsed)' with every crate published"
 echo "ok: dry run with everything published"
 
 # 5. A real run needs a token.
@@ -197,6 +200,7 @@ for crate in "$core" "$app"; do
   index_entry "$crate" "$(packaged_sum "$crate")"
 done
 run_script INPUT_DRY_RUN=false INPUT_TOKEN=fake || fail "re-run"
+[ -z "$(output_of rehearsed)" ] || fail "a real run reported rehearsed crates"
 [ -z "$(output_of published)" ] || fail "re-run published '$(output_of published)'"
 [ ! -e "$scratch/publish-calls" ] || fail "re-run called cargo publish"
 grep -qF "${core}@0.1.0 is on crates.io and matches this tree" "$out" || fail "re-run did not verify"

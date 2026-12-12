@@ -75,6 +75,7 @@ set_output() {
 # Always leave the outputs defined, even when we fail early.
 set_output published ""
 set_output order ""
+set_output rehearsed ""
 
 if [ "$dry_run" = false ] && [ -z "$token" ]; then
   echo "::error::token is required unless dry-run is true"
@@ -270,11 +271,13 @@ fi
 # skipped crate resolves it from crates.io, as cargo does.
 if [ "$dry_run" = true ]; then
   rehearse_args=()
+  rehearsed=()
   for crate in "${order[@]}"; do
     if [ -n "${remote_sum[$crate]:-}" ]; then
       echo "::notice::${crate} ${version_of[$crate]} is already on crates.io; a dry run cannot rehearse it, a real run would skip it only if the checksum matches"
     else
       rehearse_args+=(-p "$crate")
+      rehearsed+=("$crate")
     fi
   done
   if [ "${#rehearse_args[@]}" -gt 0 ]; then
@@ -283,6 +286,7 @@ if [ "$dry_run" = true ]; then
     # Builds and verifies each package as a real publish would, uploading
     # nothing.
     cargo publish --dry-run --locked "${rehearse_args[@]}"
+    set_output rehearsed "${rehearsed[*]}"
   fi
   echo "Dry run: nothing published."
   exit 0

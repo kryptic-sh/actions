@@ -35,6 +35,11 @@ outputs:
     description:
       Space-separated crates in the order they are (or would be) published.
     value: ${{ steps.publish.outputs.order }}
+  rehearsed:
+    description: >-
+      Space-separated. Empty in a real run. In a dry run, the crates rehearsed,
+      in order; crates whose version is already on crates.io are not listed.
+    value: ${{ steps.publish.outputs.rehearsed }}
 
 runs:
   using: composite
