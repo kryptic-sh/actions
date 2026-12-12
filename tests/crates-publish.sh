@@ -23,6 +23,9 @@ trap cleanup EXIT
 # A copy, so cargo's target directory and package files stay out of the repo.
 ws="$scratch/workspace"
 cp -r "$root/tests/fixtures/crates/workspace" "$ws"
+# The fixture's lockfile must be tracked: the cases before the lockfile-less
+# one run with it, and a missing one would make that case vacuous.
+[ -f "$ws/Cargo.lock" ] || { echo "FAIL: the fixture has no Cargo.lock (is it gitignored?)"; exit 1; }
 mkdir -p "$scratch/www" "$scratch/shims"
 www="$scratch/www"
 out="$scratch/out.log"
@@ -222,7 +225,7 @@ echo "ok: test URL warning"
 expect_fail "index outage" "index answered" INPUT_DRY_RUN=true CRATES_PUBLISH_TEST_INDEX_URL=http://127.0.0.1:9
 
 # 14. No tracked Cargo.lock (libraries do not track one): --locked still works.
-rm "$ws/Cargo.lock"
+rm -f "$ws/Cargo.lock"
 run_script INPUT_DRY_RUN=true || fail "dry run without a Cargo.lock"
 echo "ok: no Cargo.lock"
 

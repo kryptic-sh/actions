@@ -1,1 +1,5 @@
 target/
+
+# The test fixture workspace tracks its lockfile (override any global *.lock
+# ignore), so the lockfile-less case removes it from a copy on purpose.
+!Cargo.lock
