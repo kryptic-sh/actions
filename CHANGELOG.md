@@ -8,14 +8,24 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-13
+
+### Added
+
+- `crates-publish`: output `rehearsed`. Empty in a real run. In a dry run, the
+  crates rehearsed, in order; crates whose version is already on crates.io are
+  not listed. A caller can tell a rehearsal that ran from one that had nothing
+  to do.
+
 ### Fixed
 
 - `crates-publish`: a dry run no longer fails on a version already on crates.io
   whose checksum differs from the local `.crate` (every later commit differs,
   because cargo writes the commit sha into `.cargo_vcs_info.json`, so a
-  rehearsal on every push to `main` went red until the next version bump). It
-  prints a `::notice::`, leaves that crate out of the rehearsal and packages and
-  dry-run publishes the rest; with every crate published it succeeds with
+  rehearsal on every push to `main` went red until the next version bump). A dry
+  run now leaves out any version already on crates.io, whatever its checksum,
+  and no longer compares checksums: it prints a `::notice::` and packages and
+  dry-run publishes the rest. With every crate published it succeeds with
   nothing rehearsed, and `order` still lists them. A yanked version still fails
   a dry run, and a real run is unchanged: it skips a matching checksum and fails
   on a mismatch or a yanked version.
@@ -56,5 +66,6 @@ and this project adheres to
   not expanded), `token` (default `github.token`, needs contents write),
   `overwrite`, `dry-run` (print the body and file list, create nothing).
 
-[Unreleased]: https://github.com/kryptic-sh/actions/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/kryptic-sh/actions/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/kryptic-sh/actions/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/kryptic-sh/actions/releases/tag/v0.1.0
