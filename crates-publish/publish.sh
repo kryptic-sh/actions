@@ -240,6 +240,54 @@ publish_crate() {
 
 # --- Package and preflight --------------------------------------------------
 
+# One pass over the index decides both modes. A yanked version fails the run,
+# as does an index error (hence `entry=$(...)` on its own line), and each
+# crate's remote checksum is recorded for the comparison below.
+declare -A remote_sum=()
+yanked_found=0
+for crate in "${order[@]}"; do
+  version=${version_of[$crate]}
+  entry=$(published_cksum "$crate" "$version")
+  read -r remote yanked <<<"$entry"
+  if [ -z "$remote" ]; then
+    echo "${crate}@${version} is not on crates.io yet"
+  elif [ "$yanked" = true ]; then
+    echo "::error::version ${version} of ${crate} is yanked on crates.io; cut a new version"
+    yanked_found=1
+  else
+    remote_sum[$crate]=$remote
+  fi
+done
+if [ "$yanked_found" -ne 0 ]; then
+  exit 1
+fi
+
+# A dry run only rehearses what a real run would upload. A version already on
+# crates.io has nothing to rehearse: cargo writes the commit sha into
+# .cargo_vcs_info.json, so any later commit packages a different .crate for it,
+# and its checksum could never match. Say so and leave it out. The crates left
+# in are packaged and verified as a real publish would, and a dependent of a
+# skipped crate resolves it from crates.io, as cargo does.
+if [ "$dry_run" = true ]; then
+  rehearse_args=()
+  for crate in "${order[@]}"; do
+    if [ -n "${remote_sum[$crate]:-}" ]; then
+      echo "::notice::${crate} ${version_of[$crate]} is already on crates.io; a dry run cannot rehearse it, a real run would skip it only if the checksum matches"
+    else
+      rehearse_args+=(-p "$crate")
+    fi
+  done
+  if [ "${#rehearse_args[@]}" -gt 0 ]; then
+    # --no-verify: the build is the caller's CI, and `cargo publish` verifies.
+    cargo package --locked --no-verify "${rehearse_args[@]}"
+    # Builds and verifies each package as a real publish would, uploading
+    # nothing.
+    cargo publish --dry-run --locked "${rehearse_args[@]}"
+  fi
+  echo "Dry run: nothing published."
+  exit 0
+fi
+
 package_args=()
 for crate in "${order[@]}"; do
   package_args+=(-p "$crate")
@@ -248,11 +296,6 @@ done
 # The packages the checksums below are taken from. --no-verify: the build is
 # the caller's CI, and `cargo publish` verifies again.
 cargo package --locked --no-verify "${package_args[@]}"
-
-if [ "$dry_run" = true ]; then
-  # Builds and verifies each package as a real publish would, uploading nothing.
-  cargo publish --dry-run --locked "${package_args[@]}"
-fi
 
 target_dir=$(jq -r .target_directory "$workdir/metadata.json")
 
@@ -265,17 +308,8 @@ verified=" "
 mismatch=0
 for crate in "${order[@]}"; do
   version=${version_of[$crate]}
-  entry=$(published_cksum "$crate" "$version")
-  read -r remote yanked <<<"$entry"
-  if [ -z "$remote" ]; then
-    echo "${crate}@${version} is not on crates.io yet"
-    continue
-  fi
-  if [ "$yanked" = true ]; then
-    echo "::error::version ${version} of ${crate} is yanked on crates.io; cut a new version"
-    mismatch=1
-    continue
-  fi
+  remote=${remote_sum[$crate]:-}
+  [ -n "$remote" ] || continue
   local_sum=$(sha256sum "${target_dir}/package/${crate}-${version}.crate" | cut -d' ' -f1)
   if [ "$remote" != "$local_sum" ]; then
     echo "::error::${crate}@${version} is already on crates.io with checksum ${remote}, but this tree packages ${local_sum}: that upload is other code, and publishing the rest against it would be permanent. Cut a new version instead."
@@ -287,11 +321,6 @@ for crate in "${order[@]}"; do
 done
 if [ "$mismatch" -ne 0 ]; then
   exit 1
-fi
-
-if [ "$dry_run" = true ]; then
-  echo "Dry run: nothing published."
-  exit 0
 fi
 
 # --- Publish ----------------------------------------------------------------

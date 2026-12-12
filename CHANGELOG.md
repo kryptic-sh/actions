@@ -8,6 +8,18 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Fixed
+
+- `crates-publish`: a dry run no longer fails on a version already on crates.io
+  whose checksum differs from the local `.crate` (every later commit differs,
+  because cargo writes the commit sha into `.cargo_vcs_info.json`, so a
+  rehearsal on every push to `main` went red until the next version bump). It
+  prints a `::notice::`, leaves that crate out of the rehearsal and packages and
+  dry-run publishes the rest; with every crate published it succeeds with
+  nothing rehearsed, and `order` still lists them. A yanked version still fails
+  a dry run, and a real run is unchanged: it skips a matching checksum and fails
+  on a mismatch or a yanked version.
+
 ## [0.1.0] - 2026-12-13
 
 ### Added

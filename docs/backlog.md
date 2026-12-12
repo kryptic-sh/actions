@@ -60,3 +60,10 @@ item ships, delete it here rather than marking it done (`CHANGELOG.md` and
 - The self-tests query crates.io read-only for the fixture crate names
   (`kryptic-actions-fixture-*`). If anyone registers those names, the dry runs
   fail on a checksum mismatch.
+- **A dry run's dependent of an already-published crate is not tested.** The
+  fixture's crates are not on the real crates.io, so rehearsing `app` with
+  `core` left out fails in cargo's own resolution
+  (`no matching package named ... found`). `tests/crates-publish.sh` covers the
+  leaf-published case (`core` rehearsed, `app` left out) only; the dependent
+  case rests on cargo resolving the crate from crates.io, which is unverified
+  here.

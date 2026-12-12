@@ -147,13 +147,35 @@ expect_fail "unpublishable crate" "'$private', which is not a publishable worksp
 expect_fail "duplicate crate" "lists '$core' twice" \
   INPUT_DRY_RUN=true "INPUT_CRATES=$core $core $app"
 
-# 4. A version already on crates.io with another checksum fails, even in a
-#    dry run.
+# 4. A version already on crates.io with another checksum: a real run fails,
+#    a dry run has nothing to rehearse for it (the next commit packages another
+#    .crate for the same version) and passes with a notice.
 index_entry "$core" deadbeef
-expect_fail "checksum mismatch" "already on crates.io with checksum deadbeef" INPUT_DRY_RUN=true
+expect_fail "checksum mismatch" "already on crates.io with checksum deadbeef" \
+  INPUT_DRY_RUN=false INPUT_TOKEN=fake
+rm "$www/index/${core:0:2}/${core:2:2}/$core"
+index_entry "$app" deadbeef
+expect_fail "checksum mismatch of a dependent" "already on crates.io with checksum deadbeef" \
+  INPUT_DRY_RUN=false INPUT_TOKEN=fake
+run_script INPUT_DRY_RUN=true || fail "dry run with a published version"
+grep -qF "::notice::${app} 0.1.0 is already on crates.io; a dry run cannot rehearse it, a real run would skip it only if the checksum matches" "$out" ||
+  fail "dry run did not say the published version was left out"
+[ "$(output_of order)" = "$core $app" ] || fail "order is '$(output_of order)' with a published crate"
+# The crate still to publish is rehearsed; the published one is not.
+grep -qF "Uploading ${core} v0.1.0" "$out" || fail "dry run did not rehearse ${core}"
+grep -qF "Uploading ${app} " "$out" && fail "dry run rehearsed the published ${app}" || true
+echo "ok: dry run leaves a published version out"
+
+# 4b. Every crate published with other checksums: the dry run succeeds with
+#     nothing rehearsed, and still lists them in order.
+index_entry "$core" deadbeef
+run_script INPUT_DRY_RUN=true || fail "dry run with every crate published"
+[ "$(output_of order)" = "$core $app" ] || fail "order is '$(output_of order)' with every crate published"
+grep -qF "Dry run: nothing published." "$out" || fail "dry run with every crate published did not finish"
+echo "ok: dry run with everything published"
 
 # 5. A real run needs a token.
-rm "$www/index/${core:0:2}/${core:2:2}/$core"
+rm "$www/index/${core:0:2}/${core:2:2}/$core" "$www/index/${app:0:2}/${app:2:2}/$app"
 expect_fail "missing token" "token is required" INPUT_DRY_RUN=false
 
 # 6. A real run: the 429 is waited out for the server's timestamp (about 120s
@@ -184,6 +206,14 @@ echo "ok: re-run skips what matches"
 index_entry "$core" "$(packaged_sum "$core")" true
 expect_fail "yanked version" "version 0.1.0 of $core is yanked on crates.io; cut a new version" \
   INPUT_DRY_RUN=true
+rm -f "$scratch/publish-calls"
+expect_fail "yanked version, real run" "version 0.1.0 of $core is yanked on crates.io; cut a new version" \
+  INPUT_DRY_RUN=false INPUT_TOKEN=fake
+[ ! -e "$scratch/publish-calls" ] || fail "a yanked version was published against"
+# It stopped at the yanked guard: nothing was packaged, and the run did not get
+# as far as the publish loop's verified fallback.
+grep -qF "Packaging" "$out" && fail "a yanked version was packaged" || true
+grep -qF "preflight did not verify" "$out" && fail "a yanked version reached the publish loop" || true
 
 # 9. A newline-separated list (a YAML block scalar) names every crate, and a
 #    list of only whitespace is refused.
@@ -223,6 +253,7 @@ echo "ok: test URL warning"
 # 13b. An index outage is an error, never "not published": a dry run against a
 #      closed port must fail rather than go green.
 expect_fail "index outage" "index answered" INPUT_DRY_RUN=true CRATES_PUBLISH_TEST_INDEX_URL=http://127.0.0.1:9
+expect_fail "index outage, real run" "index answered" INPUT_DRY_RUN=false INPUT_TOKEN=fake CRATES_PUBLISH_TEST_INDEX_URL=http://127.0.0.1:9
 
 # 14. No tracked Cargo.lock (libraries do not track one): --locked still works.
 rm -f "$ws/Cargo.lock"

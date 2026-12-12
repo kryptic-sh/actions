@@ -11,8 +11,9 @@ inputs:
     default: ''
   dry-run:
     description: >-
-      Rehearse: package and verify every crate and check crates.io read-only,
-      but publish nothing.
+      Rehearse: package and verify every crate not yet on crates.io, reading
+      crates.io read-only, and publish nothing. A version already published is
+      left out with a notice.
     required: false
     default: 'false'
   crates:

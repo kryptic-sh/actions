@@ -45,8 +45,15 @@ Built from the publish loop the org's repos grew. It:
 - waits for the sparse index to list each version before publishing the crates
   that depend on it.
 
-A dry run packages every crate, runs `cargo publish --dry-run`, and still checks
-checksums against crates.io; it only reads crates.io and its index.
+A dry run packages every crate not yet published, runs `cargo publish --dry-run`
+on them, and only reads crates.io and its index. A version already on crates.io
+has nothing to rehearse, and cargo writes the commit sha into the `.crate`, so a
+later commit never matches it: the dry run reports it with a `::notice::`,
+leaves it out and does not compare checksums. A dependent of such a crate
+resolves it from crates.io, as cargo does. A yanked version still fails, and
+when every crate is published the dry run succeeds with nothing rehearsed
+(`order` still lists them). Only a real run compares checksums: it skips a match
+and fails on a mismatch.
 
 ### Inputs
 
@@ -124,7 +131,9 @@ jobs:
 
 Rehearse on pushes to `main` in a separate job, without the `release`
 environment, so no approval or secret is involved (`crates-publish` needs no
-token in a dry run):
+token in a dry run). Once a version is published, the rehearsal skips it until
+the next version bump, so it stays green on later commits but only rehearses the
+crates that are not yet on crates.io:
 
 ```yaml
 rehearse-release:
