@@ -4,28 +4,14 @@ Open decisions, deferred work, declined alternatives and coverage notes. When an
 item ships, delete it here rather than marking it done (`CHANGELOG.md` and
 `git log` hold shipped history).
 
-## Deferred work
-
-- **The later actions belong to the tmxr session**, not this slice:
-  `alpine-apk`, `aur-bin`, `brew-tap`, `scoop-bucket`, `release-verify`, and
-  possibly `rust-setup`, `cargo-deny`, `cargo-audit`, `machete`, `miri` and
-  `ci-verdict`. This repo's CI has its own small verdict job (`ci-result`); a
-  shared `ci-verdict` action would replace it.
-
 ## Decisions for the owner
 
-- **Callers pinning: exact tag or sha.** The README says exact `vX.Y.Z` tags,
-  bumped by Dependabot. A sha pin resists a re-pointed tag but the repo never
-  moves tags, and every other org action is pinned by sha with a version
-  comment.
-- **Whether packaging actions generate their templates from inputs** (PKGBUILD,
-  formula, manifest) or take a template path from the caller.
-- **Org-level secrets**, so each repo does not carry its own
-  `CARGO_REGISTRY_TOKEN` and the like.
-- **Whether check actions** (`cargo-deny`, `cargo-audit`, `machete`, `miri`) are
-  in scope here at all.
-- **Wave order for migrating the existing repos** onto these actions, which
-  includes pointing each org caller at the latest tag (v0.1.1 now).
+- **Repo-level secrets shadow the org's.** `CARGO_REGISTRY_TOKEN`,
+  `AUR_SSH_KEY`, `BREW_SSH_KEY` and `SCOOP_SSH_KEY` exist as org secrets visible
+  to all repos, and a repo secret of the same name wins over them. A migrated
+  repo uses the org value only once its own copy is deleted. Secret values
+  cannot be read back to compare, so deleting a repo's copy is the owner's call,
+  repo by repo, once a release has proven the org value works.
 
 ## Coverage gaps
 

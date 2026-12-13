@@ -1,0 +1,21 @@
+# 03 — `aur-bin`, `brew-tap`, `scoop-bucket`
+
+One action per channel, each generating its package file from inputs (name,
+version, description, homepage, licence, binaries, release assets and their
+checksums), with a `template` input for a repo's own `pkg/*` file instead.
+
+- `aur-bin`: renders `PKGBUILD` and `.SRCINFO` in an Arch container run by the
+  action (`pacman -Syu`, never `-Sy`), and pushes to
+  `aur.archlinux.org/<name>-bin.git` with an SSH key input.
+- `brew-tap`: renders the formula and pushes it to `kryptic-sh/homebrew-tap`
+  with an SSH key input.
+- `scoop-bucket`: renders the manifest and pushes it to
+  `kryptic-sh/scoop-bucket` with an SSH key input.
+- Checksums come from the release's `.sha256` assets, downloaded with
+  `curl -fsSL`, never from a bare `curl` that saves an error page.
+- `dry-run` renders and validates (`makepkg --printsrcinfo`, `brew style` or a
+  JSON check) and pushes nothing.
+
+Done when self-tests render each file from fixture assets, the generated files
+match tmxr's templates in what they install, and each action is tagged with infr
+told.
