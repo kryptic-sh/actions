@@ -1,7 +1,8 @@
 name: crates-publish
 description: >-
   Publish a Cargo workspace's crates to crates.io in dependency order, safely
-  re-runnable, with rate-limit retries and a wait for the sparse index.
+  re-runnable, with retries for rate limits, server errors and a dependency not
+  yet visible, and a wait for the sparse index.
 author: kryptic-sh
 
 inputs:
@@ -13,9 +14,12 @@ inputs:
     description: >-
       Rehearse and publish nothing, reading crates.io read-only. Every crate is
       packaged and each version already on crates.io is compared with this tree;
-      only the crates not yet published are verified (cargo publish
-      --dry-run). A changed published crate fails the run when some crate is
-      unpublished, and only warns when every crate is published.
+      only the crates not yet published are verified (cargo publish --dry-run).
+      A changed published crate fails the run when a crate already on crates.io
+      has no entry at its version here (a release candidate), and only warns
+      otherwise, such as between cuts with a crate new to crates.io. Then the
+      unpublished crates are not rehearsed, as they would resolve against the
+      changed published code.
     required: false
     default: 'false'
   crates:
@@ -28,6 +32,19 @@ inputs:
     description: Directory holding the workspace's Cargo.toml.
     required: false
     default: '.'
+  index-wait:
+    description: >-
+      Seconds to wait for the sparse index to list each crate after its upload,
+      before the crates that depend on it. The run fails when it is exceeded.
+    required: false
+    default: '3600'
+  verify:
+    description: >-
+      'false' passes --no-verify to cargo publish (dry run included), skipping
+      the build of each crate from its package. Only for a caller whose own job
+      has already built every package; the default builds each one again.
+    required: false
+    default: 'true'
 
 outputs:
   published:
@@ -41,6 +58,7 @@ outputs:
     description: >-
       Space-separated. Empty in a real run. In a dry run, the crates rehearsed,
       in order; crates whose version is already on crates.io are not listed.
+      Empty in a dry run while a published crate has changed between cuts.
     value: ${{ steps.publish.outputs.rehearsed }}
 
 runs:
@@ -53,4 +71,6 @@ runs:
         INPUT_DRY_RUN: ${{ inputs.dry-run }}
         INPUT_CRATES: ${{ inputs.crates }}
         INPUT_WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        INPUT_INDEX_WAIT: ${{ inputs.index-wait }}
+        INPUT_VERIFY: ${{ inputs.verify }}
       run: bash "${{ github.action_path }}/publish.sh"

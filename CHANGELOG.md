@@ -54,6 +54,48 @@ and this project adheres to
   `directory`, `formula` and `pushed`. The SSH key is written to a mode 600
   file, only the pushing step sees it, and ssh pins GitHub's host keys with
   `StrictHostKeyChecking=yes`.
+- `crates-publish`: input `index-wait` (default `3600`, seconds; at most six
+  digits, anything else is refused), how long to wait for the sparse index to
+  list each crate after its upload before the crates that depend on it; the run
+  fails when it is exceeded. It was a fixed 600 s, shorter than the lags the
+  index has shown (hours, in crcbl's v0.10.0), so a repo with such a lag sets it
+  higher (crcbl uses `7200`).
+- `crates-publish`: input `verify` (default `true`). `false` passes
+  `--no-verify` to every `cargo publish`, a dry run included, for a caller whose
+  own job has already built every crate from its package; the release then does
+  not compile each crate a second time.
+- `crates-publish`: a publish that fails because cargo cannot resolve a
+  dependency (`no matching package named`,
+  `failed to select a version for the requirement`), a crate uploaded moments
+  ago that cargo's cached index read does not show yet, waits for the named
+  crate's version in the index when this run publishes or verifies it before the
+  failing one, and is retried after 60 s, up to 12 times. An error naming any
+  other crate (not in the workspace, later in the order or outside `crates`)
+  fails at once.
+- `crates-publish`: an upload crates.io answers with a server error (a 5xx
+  status, or its "Application Error" page) is retried after 60 s, up to three
+  times. The API is asked whether the version landed anyway right away and again
+  after the wait, and that counts as published; an API that gives no answer is
+  asked again and the run fails rather than upload on a guess. After such an
+  error, an upload refused as already existing counts the same once the API
+  lists the version. A `429` is handled as before.
+
+### Changed
+
+- `crates-publish`: the sparse index is read with `Cache-Control: no-cache`
+  (asking the CDN not to serve a cached copy) and polled every 15 s instead of
+  every 5 s.
+- `crates-publish` dry run: a crate added between cuts no longer turns it red. A
+  release candidate, which makes a changed but unbumped published crate an
+  error, was any commit with a crate missing from crates.io, so a new crate made
+  every published crate changed since the last cut an error until the next bump.
+  It is now a commit where a crate already on crates.io (at another version) is
+  missing at this tree's version, that is a bump, and the preflight names that
+  crate; a crate with no version on crates.io no longer counts. While a
+  published crate has changed (the warning between cuts), the crates not yet
+  published are not rehearsed, with a `::notice::`, since
+  `cargo publish --dry-run` resolves their workspace dependencies from
+  crates.io's old code; `rehearsed` is empty then.
 
 ## [0.5.0] - 2026-12-14
 

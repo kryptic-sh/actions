@@ -12,6 +12,15 @@ item ships, delete it here rather than marking it done (`CHANGELOG.md` and
   hjkl, hodl and inbx pin v0.3.0 and sqeel v0.4.0; move them to v0.5.0 through
   Dependabot or by hand. infr knows through v0.4.0; tell it about v0.5.0 and
   each later tag.
+- **Follow-ups once the next tag ships the `crates-publish` hardening** (index
+  wait, server-error and resolver-lag retries, `verify`, mid-cycle new crates):
+  crcbl can replace `tools/publish-crates.sh` with the action using
+  `verify: false` (its `package` job verifies every crate from its tarball) and
+  `index-wait: 7200`, and give its rehearsal a crates dry run, since a crate
+  added between cuts no longer turns it red (its backlog item says so). lyr,
+  tmxr, gpur, dsplr and sqeel need nothing but the pin bump: they get the longer
+  index wait and the retries by default, and keep `verify` true unless their
+  `package` job builds every crate.
 - **sqeel: move its crates to `version.workspace = true`.** Decided by the owner
   (it avoids unbumped-crate publishes entirely, at the cost of changing
   sqeel-config's and the other libraries' version numbers). Still open: sqeel
@@ -60,6 +69,35 @@ item ships, delete it here rather than marking it done (`CHANGELOG.md` and
   dry-run step (the shim's argument handling rejects the multi-`-p` call) rather
   than at the `publish-calls` assertion itself; that assertion has not been seen
   to fire on its own.
+- **`crates-publish`'s new retries are checked against shimmed cargo output
+  only.** The resolver-lag patterns (`no matching package named`,
+  `failed to select a version for the requirement`) and the server-error
+  patterns (`status 5xx`, `Application Error`) come from lyr's and crcbl's old
+  scripts and cargo's message shape, not from a captured real failure; the crate
+  name is read from the first backticked word after the pattern. Whether the
+  real `cargo publish` words a lag that way in the cargo version the runners
+  ship is confirmed only by a real release. The skip of a new crate's rehearsal
+  between cuts is likewise tested only on the fixture.
+- **`crates-publish` release candidate: where the rule is wrong.** A release
+  candidate is a crate on crates.io (at another version) missing at its tree
+  version. A repo that bumps crates one by one is a candidate as soon as any one
+  is bumped, and an unbumped changed sibling then fails its dry run; with a
+  shared workspace version that is the cut itself. A crate whose name was
+  reserved at an older version, or taken by someone else, counts as bumped, not
+  new, so a repo adding one mid-cycle still gets a red dry run until the cut;
+  the preflight `::notice::` names the crate that made the commit a candidate.
+  The opposite miss: a cut that only adds a new crate while another published
+  crate changed without a bump is not a candidate, so the dry run passes with
+  warnings and the real run fails at its preflight, before any upload (safe, but
+  late). None has come up; a fix would need a rule for a "new" crate other than
+  "no version on the index".
+- **`crates-publish` asks the index twice for an unpublished crate** (once for
+  its version, once for whether the crate exists at all) because
+  `published_cksum` runs in a subshell and cannot hand back the status. One
+  request per unpublished crate; not worth a restructure.
+- **`Cache-Control: no-cache` on index reads is unverified.** It asks the CDN in
+  front of index.crates.io not to serve a cached copy; whether that host honours
+  it was not checked, which is why a resolver lag is also retried by waiting.
 - **`--locked` with no `Cargo.lock`** was checked by hand on a one-dependency
   workspace (it works, cargo verifies against its own lock) and by the
   lockfile-less case in `tests/crates-publish.sh`, whose fixture has no external

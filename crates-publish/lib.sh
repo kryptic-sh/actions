@@ -37,3 +37,31 @@ rate_limit_wait() {
   [ "$secs" -lt 15 ] && secs=15
   printf '%s %s\n' "$secs" "$stamp"
 }
+
+# Success when a `cargo publish` log shows crates.io failing on its side: a
+# 5xx status from the upload endpoint, or its "Application Error" page. As for
+# 429, only the status text counts, not a bare number.
+is_server_error() {
+  grep -qE 'status 5[0-9]{2}|Application Error' "$1"
+}
+
+# Success when a `cargo publish` log shows cargo's resolver not finding a
+# dependency: the shape a crate just uploaded, and not yet visible to cargo,
+# takes for its dependents.
+is_resolver_lag() {
+  grep -qE 'no matching package named|failed to select a version for the requirement' "$1"
+}
+
+# Prints the dependency crate name cargo's resolver error in the log names
+# ("no matching package named `foo` found", "failed to select a version for the
+# requirement `foo = ...`"), or nothing when it names none.
+resolver_lag_dependency() {
+  local tick='`'
+  sed -nE "s/.*(no matching package named|failed to select a version for the requirement) ${tick}([^${tick} =]+).*/\\2/p" "$1" | head -1
+}
+
+# Success when a `cargo publish` log shows crates.io refusing the version as one
+# it already holds.
+is_already_uploaded() {
+  grep -qiE 'already (uploaded|exists)' "$1"
+}

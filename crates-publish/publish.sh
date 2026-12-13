@@ -6,6 +6,10 @@
 #   INPUT_DRY_RUN            "true" rehearses: packages and checks, publishes nothing
 #   INPUT_CRATES             optional whitespace-separated publish order
 #   INPUT_WORKING_DIRECTORY  directory holding the workspace (default ".")
+#   INPUT_INDEX_WAIT         seconds to wait for the sparse index to list an
+#                            upload (default 3600)
+#   INPUT_VERIFY             "false" passes --no-verify to cargo publish
+#                            (default "true")
 #
 # Test hooks, not part of the interface: CRATES_PUBLISH_TEST_INDEX_URL and
 # CRATES_PUBLISH_TEST_API_URL, and CRATES_PUBLISH_TEST_DOWNLOAD_URL for the
@@ -49,10 +53,22 @@ readonly MAX_ATTEMPTS=6
 # Wait when a 429 carries no parsable timestamp: the "updates to existing
 # crates" bucket refills about once a minute, so this is generous on purpose.
 readonly FALLBACK_WAIT_SECS=660
-# How long to wait for the sparse index to list a version just published, and
-# how often to ask.
-readonly INDEX_WAIT_SECS=600
-readonly INDEX_POLL_SECS=5
+# How often to ask the sparse index whether it lists a version just published.
+# The wait itself is the index-wait input, validated below.
+readonly INDEX_POLL_SECS=15
+# Retries of an upload crates.io answered with a server error, and the wait
+# before each.
+readonly SERVER_ERROR_RETRIES=3
+readonly SERVER_ERROR_WAIT_SECS=60
+# Asks of the crates.io API, INDEX_POLL_SECS apart, whether an upload that
+# failed landed anyway, while the API answers neither 200 nor 404.
+readonly LANDED_CHECKS=4
+# Retries of a publish whose dependency, uploaded a moment ago, cargo's resolver
+# does not see yet, and the wait before each. The sparse index sits behind a CDN
+# that caches a file for its max-age, so the index can list a version cargo
+# still misses after the wait for it is over.
+readonly LAG_RETRIES=12
+readonly LAG_RETRY_SECS=60
 
 dry_run=${INPUT_DRY_RUN:-false}
 case "$dry_run" in
@@ -62,6 +78,25 @@ case "$dry_run" in
     exit 1
     ;;
 esac
+
+verify=${INPUT_VERIFY:-true}
+case "$verify" in
+  true) verify_args=() ;;
+  false) verify_args=(--no-verify) ;;
+  *)
+    echo "::error::verify must be 'true' or 'false', got '${verify}'"
+    exit 1
+    ;;
+esac
+
+index_wait=${INPUT_INDEX_WAIT:-3600}
+# At most six digits: a longer number overflows the shell's integer tests, which
+# would turn the wait into an endless loop.
+if ! [[ "$index_wait" =~ ^[0-9]{1,6}$ ]]; then
+  echo "::error::index-wait must be a whole number of seconds, at most 999999, got '${index_wait}'"
+  exit 1
+fi
+readonly INDEX_WAIT_SECS=$index_wait
 
 cd "${INPUT_WORKING_DIRECTORY:-.}"
 
@@ -169,7 +204,30 @@ for crate in "${order[@]}"; do
 done
 set_output order "${order[*]}"
 
+declare -A order_pos=()
+for i in "${!order[@]}"; do
+  order_pos[${order[$i]}]=$i
+done
+
 # --- Helpers ----------------------------------------------------------------
+
+# Fetches a crate's sparse index file into "$workdir/index_<crate>" and prints
+# the HTTP status, 200 or 404; anything else is an error. The request carries
+# `Cache-Control: no-cache`, which asks the CDN in front of the index not to
+# serve a cached copy; whether index.crates.io honours it is not verified.
+index_fetch() {
+  local crate="$1" code
+  # A failed curl prints 000 (or nothing), which the case below refuses.
+  code=$(curl -sS --retry 3 -A "$USER_AGENT" -H 'Cache-Control: no-cache' \
+    -o "$workdir/index_$crate" -w '%{http_code}' "${INDEX_URL}/$(index_path "$crate")") || true
+  case "$code" in
+    200 | 404) printf '%s' "$code" ;;
+    *)
+      echo "::error::crates.io index answered ${code} for ${crate}" >&2
+      return 1
+      ;;
+  esac
+}
 
 # Prints "<checksum> <yanked>" (yanked is true or false) for crate@version from
 # the sparse index, or nothing when the crate or that version is not published.
@@ -178,17 +236,19 @@ set_output order "${order[*]}"
 # a failure inside `read <<<"$(...)"` or `[ -z "$(...)" ]` would be swallowed
 # and read as "not published".
 published_cksum() {
-  local crate="$1" version="$2" code body="$workdir/index_$1"
-  code=$(curl -sS --retry 3 -A "$USER_AGENT" -o "$body" -w '%{http_code}' \
-    "${INDEX_URL}/$(index_path "$crate")")
-  case "$code" in
-    200) jq -r --arg v "$version" 'select(.vers == $v) | "\(.cksum) \(.yanked // false)"' "$body" ;;
-    404) ;;
-    *)
-      echo "::error::crates.io index answered ${code} for ${crate}" >&2
-      return 1
-      ;;
-  esac
+  local crate="$1" version="$2" code
+  code=$(index_fetch "$crate") || return 1
+  [ "$code" = 200 ] || return 0
+  jq -r --arg v "$version" 'select(.vers == $v) | "\(.cksum) \(.yanked // false)"' "$workdir/index_$crate"
+}
+
+# Prints "yes" when the crate has any version on the sparse index, "no" when
+# the index does not know it. Callers assign the output first, as for
+# published_cksum.
+index_has_crate() {
+  local code
+  code=$(index_fetch "$1") || return 1
+  if [ "$code" = 200 ]; then echo yes; else echo no; fi
 }
 
 # Downloads crate@version from crates.io, checks it against the index checksum
@@ -244,10 +304,49 @@ differing_files() {
   rm -rf -- "$dir"
 }
 
-# Success when the crates.io API lists crate@version. The API and the index can
-# disagree while the index lags.
+# Prints what the crates.io API says of crate@version: "yes" (200), "no" (404)
+# or "unknown" for any other answer or none (a 5xx, a 403, no connection). The
+# API and the index can disagree while the index lags.
+api_version_state() {
+  local code
+  code=$(curl -sS --retry 3 -A "$USER_AGENT" -o /dev/null -w '%{http_code}' \
+    "${API_URL}/$1/$2" 2>/dev/null) || true
+  case "$code" in
+    200) echo yes ;;
+    404) echo no ;;
+    *) echo unknown ;;
+  esac
+}
+
+# Success when the crates.io API lists crate@version; an answer that is not a
+# plain yes counts as no.
 api_has_version() {
-  curl -fsS --retry 3 -A "$USER_AGENT" -o /dev/null "${API_URL}/$1/$2" 2>/dev/null
+  [ "$(api_version_state "$1" "$2")" = yes ]
+}
+
+# After a failed upload: did crate@version land anyway? Asks the API until it
+# answers yes or no, for up to LANDED_CHECKS asks. Prints a notice and waits
+# for the index on yes (returns 0), returns 1 on no, and returns 2 with an error
+# when the API never gave an answer, or the index never lists the version: an
+# upload is never repeated on a guess. Callers run it on the left of `||`, where
+# errexit is off inside it, so every step that can fail returns explicitly.
+check_landed() {
+  local crate="$1" version="$2" i state
+  for ((i = 0; i < LANDED_CHECKS; i++)); do
+    state=$(api_version_state "$crate" "$version")
+    case "$state" in
+      yes)
+        echo "::notice::${crate}@${version} landed on crates.io despite the failure"
+        wait_for_index "$crate" "$version" || return 2
+        return 0
+        ;;
+      no) return 1 ;;
+    esac
+    # No wait after the last ask.
+    [ "$i" -lt $((LANDED_CHECKS - 1)) ] && sleep "$INDEX_POLL_SECS"
+  done
+  echo "::error::cannot tell whether ${crate}@${version} landed on crates.io: the API gave no answer after ${LANDED_CHECKS} asks, and uploading again could fail on a version that exists"
+  return 2
 }
 
 # Waits until the sparse index lists crate@version, so dependents resolve it.
@@ -255,7 +354,8 @@ wait_for_index() {
   local crate="$1" version="$2" waited=0
   local entry
   while :; do
-    entry=$(published_cksum "$crate" "$version")
+    # An index error fails the wait; check_landed calls this with errexit off.
+    entry=$(published_cksum "$crate" "$version") || return 1
     [ -z "$entry" ] || return 0
     if [ "$waited" -ge "$INDEX_WAIT_SECS" ]; then
       echo "::error::${crate}@${version} is still not in the sparse index after ${INDEX_WAIT_SECS}s"
@@ -266,32 +366,108 @@ wait_for_index() {
   done
 }
 
-# Publishes one crate, retrying while crates.io answers 429.
+# Publishes one crate. Three failures are retried, each with its own bound:
+#   - a 429, after the wait the server names (up to MAX_ATTEMPTS attempts);
+#   - a server error (5xx, "Application Error"). The upload may still commit
+#     after the error, so the API is asked whether it landed (which counts as
+#     published) right away and again after the wait, before the upload is
+#     repeated; an upload refused as already existing after such an error is
+#     the same question. An API that does not answer is waited out, never read
+#     as "not landed";
+#   - cargo's resolver not finding a dependency, which is a crate uploaded
+#     moments ago and not yet visible to cargo: wait for the dependency's
+#     entry in the index, then retry.
+# Anything else fails at once.
 publish_crate() {
-  local crate="$1" version="$2" log="$workdir/publish_$1.log" attempt=0 wait_info
-  while [ "$attempt" -lt "$MAX_ATTEMPTS" ]; do
-    if CARGO_REGISTRY_TOKEN="$token" cargo publish -p "$crate" --locked 2>&1 | tee "$log"; then
+  local crate="$1" version="$2" log="$workdir/publish_$1.log"
+  local rate_limits=0 server_errors=0 lags=0 wait_info dep landed recheck=false
+  while :; do
+    if [ "$recheck" = true ]; then
+      recheck=false
+      landed=0
+      check_landed "$crate" "$version" || landed=$?
+      case "$landed" in
+        0) return 0 ;;
+        2) return 1 ;;
+      esac
+    fi
+    if CARGO_REGISTRY_TOKEN="$token" cargo publish -p "$crate" --locked ${verify_args[@]+"${verify_args[@]}"} 2>&1 | tee "$log"; then
       wait_for_index "$crate" "$version"
       return 0
     fi
-    if ! is_rate_limited "$log"; then
-      echo "::error::publish failed for ${crate} (not a rate limit)"
+    if is_rate_limited "$log"; then
+      rate_limits=$((rate_limits + 1))
+      # Nothing to wait for once the attempts are used up.
+      if [ "$rate_limits" -ge "$MAX_ATTEMPTS" ]; then
+        echo "::error::publish failed for ${crate} after ${MAX_ATTEMPTS} attempts"
+        return 1
+      fi
+      wait_info=$(rate_limit_wait "$log")
+      if [ -n "$wait_info" ]; then
+        echo "::warning::rate limited publishing ${crate}, sleeping ${wait_info%% *}s until ${wait_info#* }"
+        sleep "${wait_info%% *}"
+      else
+        echo "::warning::rate limited publishing ${crate}, sleeping ${FALLBACK_WAIT_SECS}s (no parsable timestamp)"
+        sleep "$FALLBACK_WAIT_SECS"
+      fi
+    elif is_server_error "$log"; then
+      landed=0
+      check_landed "$crate" "$version" || landed=$?
+      case "$landed" in
+        0) return 0 ;;
+        2) return 1 ;;
+      esac
+      server_errors=$((server_errors + 1))
+      if [ "$server_errors" -gt "$SERVER_ERROR_RETRIES" ]; then
+        echo "::error::publish failed for ${crate} after ${SERVER_ERROR_RETRIES} server-error retries"
+        return 1
+      fi
+      echo "::warning::crates.io server error publishing ${crate}, retrying in ${SERVER_ERROR_WAIT_SECS}s (${server_errors}/${SERVER_ERROR_RETRIES})"
+      sleep "$SERVER_ERROR_WAIT_SECS"
+      recheck=true
+    elif [ "$server_errors" -gt 0 ] && is_already_uploaded "$log"; then
+      # An earlier attempt's upload committed after its error: crates.io now
+      # refuses ours as a duplicate. That is a success once the API says so.
+      landed=0
+      check_landed "$crate" "$version" || landed=$?
+      case "$landed" in
+        0) return 0 ;;
+        2) return 1 ;;
+      esac
+      echo "::error::publish failed for ${crate}: crates.io says the version exists, but its API does not list ${crate}@${version}"
+      return 1
+    elif is_resolver_lag "$log"; then
+      dep=$(resolver_lag_dependency "$log")
+      # Only a dependency this run publishes or has verified, one before this
+      # crate in the order, is worth waiting for: another would only delay a
+      # real error until the index wait is spent.
+      if [ -n "$dep" ] && [ -z "${version_of[$dep]:-}" ]; then
+        echo "::error::publish failed for ${crate}: cargo cannot resolve '${dep}', which is not a workspace crate"
+        return 1
+      fi
+      if [ -n "$dep" ] && { [ -z "${order_pos[$dep]:-}" ] || [ "${order_pos[$dep]}" -ge "${order_pos[$crate]}" ]; }; then
+        echo "::error::publish failed for ${crate}: cargo cannot resolve '${dep}', which this run does not publish before ${crate}"
+        return 1
+      fi
+      lags=$((lags + 1))
+      if [ "$lags" -gt "$LAG_RETRIES" ]; then
+        echo "::error::publish failed for ${crate}: its dependencies are still not resolvable after ${LAG_RETRIES} retries"
+        return 1
+      fi
+      if [ -n "$dep" ]; then
+        echo "::warning::${crate}'s dependency ${dep} is not resolvable yet, waiting for ${dep}@${version_of[$dep]} in the index (${lags}/${LAG_RETRIES})"
+        wait_for_index "$dep" "${version_of[$dep]}"
+      else
+        echo "::warning::${crate}'s dependencies are not resolvable yet, retrying in ${LAG_RETRY_SECS}s (${lags}/${LAG_RETRIES})"
+      fi
+      # The index can list a version before cargo's resolver, which reads
+      # through a cache, sees it.
+      sleep "$LAG_RETRY_SECS"
+    else
+      echo "::error::publish failed for ${crate} (not a rate limit, a server error or a resolver lag)"
       return 1
     fi
-    attempt=$((attempt + 1))
-    # Nothing to wait for once the attempts are used up.
-    [ "$attempt" -lt "$MAX_ATTEMPTS" ] || break
-    wait_info=$(rate_limit_wait "$log")
-    if [ -n "$wait_info" ]; then
-      echo "::warning::rate limited publishing ${crate}, sleeping ${wait_info%% *}s until ${wait_info#* }"
-      sleep "${wait_info%% *}"
-    else
-      echo "::warning::rate limited publishing ${crate}, sleeping ${FALLBACK_WAIT_SECS}s (no parsable timestamp)"
-      sleep "$FALLBACK_WAIT_SECS"
-    fi
   done
-  echo "::error::publish failed for ${crate} after ${MAX_ATTEMPTS} attempts"
-  return 1
 }
 
 # --- Package and preflight --------------------------------------------------
@@ -301,12 +477,19 @@ publish_crate() {
 # crate's remote checksum is recorded for the comparison below.
 declare -A remote_sum=()
 yanked_found=0
+bumped_crate=""
 for crate in "${order[@]}"; do
   version=${version_of[$crate]}
   entry=$(published_cksum "$crate" "$version")
   read -r remote yanked <<<"$entry"
   if [ -z "$remote" ]; then
-    echo "${crate}@${version} is not on crates.io yet"
+    known=$(index_has_crate "$crate")
+    if [ "$known" = yes ]; then
+      echo "${crate}@${version} is not on crates.io yet (the crate is, at other versions)"
+      bumped_crate=${bumped_crate:-$crate}
+    else
+      echo "${crate}@${version} is not on crates.io yet (a new crate)"
+    fi
   elif [ "$yanked" = true ]; then
     echo "::error::version ${version} of ${crate} is yanked on crates.io; cut a new version"
     yanked_found=1
@@ -345,14 +528,18 @@ target_dir=$(jq -r .target_directory "$workdir/metadata.json")
 #
 # Versions are bumped only when a release is cut, so between cuts a published
 # crate's sources normally differ. A changed crate fails a real run, and a dry
-# run too when some crate in the set is not on crates.io yet (the commit is a
-# release candidate). When every crate is already published the dry run only
+# run too when the commit is a release candidate: a crate already on crates.io
+# (at another version) is not there at this one, so a bump has happened. A crate
+# new to crates.io does not make it one, or adding a crate between cuts would
+# fail every changed crate until the next bump. Otherwise the dry run only
 # warns, or every push to the default branch would fail. A comparison that
 # cannot be made fails in every case.
 release_candidate=false
-for crate in "${order[@]}"; do
-  [ -n "${remote_sum[$crate]:-}" ] || release_candidate=true
-done
+if [ -n "$bumped_crate" ]; then
+  release_candidate=true
+  echo "::notice::release candidate: ${bumped_crate}@${version_of[$bumped_crate]} is not on crates.io, though other versions of ${bumped_crate} are (a name taken earlier counts too)"
+fi
+stale_published=()
 verified=" "
 mismatch=0
 for crate in "${order[@]}"; do
@@ -378,7 +565,8 @@ for crate in "${order[@]}"; do
       detail="${detail} Cargo.toml can also differ when packaged by another cargo version."
     fi
     if [ "$dry_run" = true ] && [ "$release_candidate" = false ]; then
-      echo "::warning::${detail} Every crate is published, so this dry run passes; a release must bump it."
+      echo "::warning::${detail} No published crate has been bumped yet, so this dry run passes; a release must bump it."
+      stale_published+=("$crate")
     else
       echo "::error::${detail} Cut a new version instead."
       mismatch=1
@@ -391,13 +579,19 @@ fi
 
 # A dry run rehearses what a real run would upload: the crates not yet on
 # crates.io. A published one was just compared and has nothing to upload. A
-# dependent of it resolves it from crates.io, as cargo does.
+# dependent of it resolves it from crates.io, as cargo does. That is stale code
+# when the published crate's sources have changed since (between cuts), so
+# nothing is rehearsed then: a crate added since the last cut could fail on
+# an API only this tree has. The workspace's own build and package checks cover
+# it until the cut, whose dry run is a release candidate and rehearses it.
 if [ "$dry_run" = true ]; then
   rehearse_args=()
   rehearsed=()
   for crate in "${order[@]}"; do
     if [ -n "${remote_sum[$crate]:-}" ]; then
       echo "::notice::${crate} ${version_of[$crate]} is already on crates.io; nothing to rehearse"
+    elif [ "${#stale_published[@]}" -gt 0 ]; then
+      echo "::notice::${crate} is not rehearsed while ${stale_published[*]} changed since the version on crates.io: a rehearsal resolves workspace dependencies from crates.io, not this tree"
     else
       rehearse_args+=(-p "$crate")
       rehearsed+=("$crate")
@@ -406,7 +600,7 @@ if [ "$dry_run" = true ]; then
   if [ "${#rehearse_args[@]}" -gt 0 ]; then
     # Builds and verifies each package as a real publish would, uploading
     # nothing.
-    cargo publish --dry-run --locked "${rehearse_args[@]}"
+    cargo publish --dry-run --locked ${verify_args[@]+"${verify_args[@]}"} "${rehearse_args[@]}"
     set_output rehearsed "${rehearsed[*]}"
   fi
   echo "Dry run: nothing published."

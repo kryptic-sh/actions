@@ -63,22 +63,59 @@ Built from the publish loop the org's repos grew. It:
   version that is yanked fails too: cut a new version;
 - retries a `429` by the RFC 1123 timestamp crates.io gives (an 11-minute wait
   when there is none), up to six attempts per crate;
+- retries an upload crates.io answered with a server error (a 5xx status or its
+  "Application Error" page) after 60 seconds, up to three times. The upload can
+  still commit after the error, so the crates.io API is asked whether the
+  version landed right away and again after the wait, before each retry, and
+  that counts as published. An API that answers neither 200 nor 404 is asked
+  again (four asks, 15 seconds apart) and the run fails rather than upload on a
+  guess. After such an error, an upload refused as already existing counts the
+  same once the API lists the version;
+- retries a publish that fails because cargo cannot resolve a dependency
+  (`no matching package named` or
+  `failed to select a version for the requirement`), which is a crate uploaded
+  moments ago that cargo's resolver, reading the index through a cache, does not
+  see yet. The error names the dependency: when it is a crate this run publishes
+  or verifies before this one, the action waits (up to `index-wait`) for that
+  crate's version in the index, then retries after 60 seconds, up to 12 times.
+  Any other dependency (not a workspace crate, or one that comes later in the
+  order or outside `crates`) is a real error and fails at once; an error naming
+  none is retried the same 12 times without the index wait;
 - waits for the sparse index to list each version before publishing the crates
-  that depend on it.
+  that depend on it, polling every 15 seconds with `Cache-Control: no-cache`
+  (which asks the CDN in front of the index not to serve a cached copy; that
+  index.crates.io honours it is not verified) for up to `index-wait` seconds,
+  and fails when that is exceeded: the index has lagged an upload by hours.
 
 A dry run packages every crate, compares each one already on crates.io with this
 tree, runs `cargo publish --dry-run` on the crates not yet published, and only
 reads crates.io and its index. How a changed-but-unbumped crate counts depends
 on whether the commit is a release candidate, because versions are bumped only
 when a release is cut and between cuts the sources normally differ from the
-published ones:
+published ones. It is one when some crate that is already on crates.io (at
+another version) is not there at the version this tree has: a bump. The
+preflight prints a `::notice::` naming the crate that made the commit one.
 
-- **Some crate is not on crates.io yet** (the bump commit, say): the commit is a
-  release candidate, so a changed published crate fails the dry run with the
-  same `::error::` a real run gives.
-- **Every crate is already published** (between cuts): a changed crate only gets
-  a `::warning::` naming the crate and the files, and the dry run passes, so a
-  push to the default branch stays green. A real run would fail.
+- **A release candidate** (the bump commit, say): a changed published crate
+  fails the dry run with the same `::error::` a real run gives.
+- **Otherwise** (between cuts): a changed crate only gets a `::warning::` naming
+  the crate and the files, and the dry run passes, so a push to the default
+  branch stays green. A real run would fail.
+
+A crate that is new to crates.io (no version of it on the index) does not make a
+release candidate, so adding a crate between cuts leaves the dry run green. Such
+a crate, and any other not yet published, is not rehearsed while a published
+crate has changed (the warning above): `cargo publish --dry-run` resolves its
+workspace dependencies from crates.io, which holds their old code, so the
+rehearsal could fail on an API only this tree has (it is skipped even for a
+crate with no workspace dependencies). The run says so with a `::notice::`, and
+`rehearsed` stays empty. The workspace's own build covers the new crate until
+the cut, whose dry run is a release candidate and rehearses it. A crate whose
+name was reserved with an older version, or taken by someone else, counts as
+existing, not new, and so as a bump (the notice names it). Conversely, a cut
+that only adds a new crate while another published crate changed without a bump
+is not a candidate: the dry run passes with warnings, and the real run fails at
+its preflight, before anything is uploaded.
 
 A published crate has nothing to rehearse: the dry run reports it with a
 `::notice::` and leaves it out. A dependent of such a crate resolves it from
@@ -86,18 +123,24 @@ crates.io, as cargo does. A yanked version still fails, and when every crate is
 published the dry run succeeds with nothing rehearsed (`order` still lists
 them).
 
-A crate added between cuts and not yet published makes every push a release
-candidate, so any published crate changed since the last cut fails the rehearsal
-until the cut.
-
 ### Inputs
 
-| Input               | Default | Meaning                                                                                                                                                                 |
-| ------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `token`             | `''`    | crates.io API token. Required unless `dry-run` is `true`.                                                                                                               |
-| `dry-run`           | `false` | Rehearse; publish nothing.                                                                                                                                              |
-| `crates`            | `''`    | Whitespace-separated crate names in publish order. Default: every workspace member that is not `publish = false` or restricted to another registry, dependencies first. |
-| `working-directory` | `.`     | Directory holding the workspace `Cargo.toml`.                                                                                                                           |
+| Input               | Default | Meaning                                                                                                                                                                                                                                           |
+| ------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `token`             | `''`    | crates.io API token. Required unless `dry-run` is `true`.                                                                                                                                                                                         |
+| `dry-run`           | `false` | Rehearse; publish nothing.                                                                                                                                                                                                                        |
+| `crates`            | `''`    | Whitespace-separated crate names in publish order. Default: every workspace member that is not `publish = false` or restricted to another registry, dependencies first.                                                                           |
+| `working-directory` | `.`     | Directory holding the workspace `Cargo.toml`.                                                                                                                                                                                                     |
+| `index-wait`        | `3600`  | Seconds (up to six digits) to wait for the sparse index to list each crate after its upload, and for a dependency a publish could not resolve. Fails the run when exceeded. An hour by default; crcbl, whose index lagged for hours, uses `7200`. |
+| `verify`            | `true`  | `false` passes `--no-verify` to every `cargo publish`, a dry run included.                                                                                                                                                                        |
+
+`verify: false` skips the build `cargo publish` does of each crate from its
+package. The trade-off: that build is the check that the published tarball
+compiles on its own, so use it only when the caller's own job has already built
+every crate from its package (a `cargo package` over the workspace, as a
+`package` job does) on the same commit. The release then compiles the engine
+once, not twice; with a large workspace under crates.io's publish rate limit the
+second build is the expensive one. Nothing else the action checks changes.
 
 An explicit `crates` list may be separated by any whitespace, newlines included.
 It must name publishable members, list each once, and put every crate after the
@@ -106,11 +149,11 @@ tracked `Cargo.lock` works: `--locked` does not require one.
 
 ### Outputs
 
-| Output      | Meaning                                                                                                                                          |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `published` | Space-separated crates this run published (not the ones it skipped).                                                                             |
-| `order`     | Space-separated crates in the order they are published, or would be in a dry run.                                                                |
-| `rehearsed` | Space-separated. Empty in a real run. In a dry run, the crates rehearsed, in order; crates whose version is already on crates.io are not listed. |
+| Output      | Meaning                                                                                                                                                                                                               |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `published` | Space-separated crates this run published (not the ones it skipped).                                                                                                                                                  |
+| `order`     | Space-separated crates in the order they are published, or would be in a dry run.                                                                                                                                     |
+| `rehearsed` | Space-separated. Empty in a real run. In a dry run, the crates rehearsed, in order; crates whose version is already on crates.io are not listed. Empty in a dry run while a published crate has changed between cuts. |
 
 ## github-release
 

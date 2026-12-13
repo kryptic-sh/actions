@@ -190,6 +190,21 @@ jobs:
           REHEARSED: ${{ steps.dry.outputs.rehearsed }}
           WANT: kryptic-actions-fixture-core kryptic-actions-fixture-app
         run: test "$REHEARSED" = "$WANT"
+      # The inputs reach the script: it accepts these values and rehearses as
+      # before. What they do, and the values it refuses, are checked in
+      # tests/crates-publish.sh.
+      - id: options
+        uses: ./crates-publish
+        with:
+          dry-run: 'true'
+          index-wait: '120'
+          verify: 'false'
+          working-directory: tests/fixtures/crates/workspace
+      - name: Check both crates were rehearsed with the options
+        env:
+          REHEARSED: ${{ steps.options.outputs.rehearsed }}
+          WANT: kryptic-actions-fixture-core kryptic-actions-fixture-app
+        run: test "$REHEARSED" = "$WANT"
       - id: reversed
         continue-on-error: true
         uses: ./crates-publish
