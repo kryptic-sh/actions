@@ -4,14 +4,14 @@ Shared composite GitHub Actions for the `kryptic-sh` repositories. Each action
 is one directory at the repo root, so a caller writes
 `uses: kryptic-sh/actions/<name>@vX.Y.Z`.
 
-| Action                              | What it does                                                                  |
-| ----------------------------------- | ----------------------------------------------------------------------------- |
-| [`crates-publish`](#crates-publish) | Publishes a Cargo workspace to crates.io in dependency order, safe to re-run. |
-| [`github-release`](#github-release) | Creates a GitHub release whose body is the changelog's section for the tag.   |
-| [`alpine-apk`](#alpine-apk)         | Builds an Alpine `.apk` from a release's musl tarball and uploads it.         |
-| [`cargo-deny`](#cargo-deny)         | Runs a pinned cargo-deny against the repo's `deny.toml`.                      |
-| [`cargo-audit`](#cargo-audit)       | Runs a pinned cargo-audit over the repo's `Cargo.lock`.                       |
-| [`machete`](#machete)               | Runs a pinned cargo-machete to find unused dependencies.                      |
+| Action                                               | What it does                                                                  |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------- |
+| [`crates-publish`](#crates-publish)                  | Publishes a Cargo workspace to crates.io in dependency order, safe to re-run. |
+| [`github-release`](#github-release)                  | Creates a GitHub release whose body is the changelog's section for the tag.   |
+| [`alpine-apk`](#alpine-apk)                          | Builds an Alpine `.apk` from a release's musl tarball and uploads it.         |
+| [`cargo-deny`](#cargo-deny-cargo-audit-and-machete)  | Runs a pinned cargo-deny against the repo's `deny.toml`.                      |
+| [`cargo-audit`](#cargo-deny-cargo-audit-and-machete) | Runs a pinned cargo-audit over the repo's `Cargo.lock`.                       |
+| [`machete`](#cargo-deny-cargo-audit-and-machete)     | Runs a pinned cargo-machete to find unused dependencies.                      |
 
 ## Using an action
 
@@ -188,7 +188,7 @@ alpine:
   permissions:
     contents: write
   steps:
-    - uses: kryptic-sh/actions/alpine-apk@v0.2.0
+    - uses: kryptic-sh/actions/alpine-apk@v0.3.0
       with:
         description: A tmux-style terminal multiplexer
         license: MIT
@@ -271,12 +271,12 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@<sha> # vX.Y.Z
-      - uses: kryptic-sh/actions/github-release@v0.2.0
+      - uses: kryptic-sh/actions/github-release@v0.3.0
         with:
           files: |
             dist/*.tar.gz
             dist/SHA256SUMS
-      - uses: kryptic-sh/actions/crates-publish@v0.2.0
+      - uses: kryptic-sh/actions/crates-publish@v0.3.0
         with:
           token: ${{ secrets.CARGO_REGISTRY_TOKEN }}
 ```
@@ -296,7 +296,7 @@ rehearse-release:
     contents: read
   steps:
     - uses: actions/checkout@<sha> # vX.Y.Z
-    - uses: kryptic-sh/actions/crates-publish@v0.2.0
+    - uses: kryptic-sh/actions/crates-publish@v0.3.0
       with:
         dry-run: 'true'
 ```

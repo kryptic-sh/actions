@@ -9,6 +9,7 @@ its phase file, with its status. Open decisions and deferred work live in the
 - 02 — `alpine-apk` — done (v0.2.0)
 - [03 — `aur-bin`, `brew-tap`, `scoop-bucket`](03-aur-brew-scoop.md) — planned
 - [04 — `release-verify`](04-release-verify.md) — planned
-- [05 — shared check actions](05-check-actions.md) — planned
+- [05 — shared check actions](05-check-actions.md) — in progress (deny, audit
+  and machete in v0.3.0)
 - [06 — migrating the org's repos](06-migration.md) — planned, starting with
   wave 0

@@ -32,11 +32,10 @@ item ships, delete it here rather than marking it done (`CHANGELOG.md` and
   shim sees no token on any call but a real publish, and the real cargo's use of
   `CARGO_REGISTRY_TOKEN` is not exercised.
 
-- Not verified locally, left to CI: the two `selftest-*` jobs (the actions run
-  through `uses: ./...` on a GitHub runner), the `actionlint` job's
-  `go install`, and `gh release create` / `gh release edit` /
-  `gh release upload` in `github-release/release.sh`, which only a real release
-  exercises. A dry run never calls `gh`.
+- `gh release create` / `edit` / `upload` in `github-release/release.sh` are
+  exercised only against a `gh` shim that records their arguments
+  (`tests/github-release.sh`); the real `gh` against GitHub runs only in a real
+  release. A dry run never calls `gh`.
 - `crates-publish`'s real publish path is tested against a `cargo publish` shim
   and a local index, never crates.io. The index and API URLs are overridable by
   the test-only `CRATES_PUBLISH_TEST_INDEX_URL` and
@@ -73,16 +72,6 @@ item ships, delete it here rather than marking it done (`CHANGELOG.md` and
   template); no generated-mode input exists for it, on purpose, as one repo does
   not justify an input.
 
-- **The check actions' CI self-tests have not run on a GitHub runner.**
-  `selftest-cargo-deny`, `selftest-cargo-audit` and `selftest-machete` need
-  `taiki-e/install-action` to run in a composite action; the local runs
-  (`tests/check-actions.sh`, `tests/check-fixtures.sh`) used the same tool
-  versions downloaded from their GitHub releases, not install-action. Not
-  verified: that install-action at the pinned sha installs these three versions
-  (its manifests at that sha list them), and that `~/.cargo/bin` is on `PATH`
-  afterwards. That `fallback: none` fails for a version missing from the
-  manifest was checked by running install-action's own `main.sh` locally, not
-  through the action.
 - **`audit-bad`'s lockfile pins a vulnerable crate on purpose** (smallvec 1.6.0,
   RUSTSEC-2021-0003), so it is committed as `Cargo.lock.fixture`: a `Cargo.lock`
   there would raise Dependabot alerts on this repository. The self-test job and

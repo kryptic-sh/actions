@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-13
+
 ### Added
 
 - `cargo-deny`, `cargo-audit` and `machete`: each installs one cargo tool at an
@@ -18,7 +20,7 @@ and this project adheres to
   `fallback: none` so a version missing from its manifest fails instead of being
   fetched unchecked; nothing is cached. `version` defaults to the pin in each
   `action.yml` (cargo-deny 0.22.3, cargo-audit 0.23.0 and cargo-machete 0.10.1
-  at this release) and must be `MAJOR.MINOR.PATCH`, so `latest`, a partial
+  in this release) and must be `MAJOR.MINOR.PATCH`, so `latest`, a partial
   version or a list fails before installing. `working-directory` (default `.`)
   says where to run. `cargo-deny` runs `cargo deny --all-features check`,
   `cargo-audit` runs `cargo audit`, and `machete` runs `cargo machete`. The
@@ -101,7 +103,8 @@ and this project adheres to
   not expanded), `token` (default `github.token`, needs contents write),
   `overwrite`, `dry-run` (print the body and file list, create nothing).
 
-[Unreleased]: https://github.com/kryptic-sh/actions/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/kryptic-sh/actions/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/kryptic-sh/actions/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/kryptic-sh/actions/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/kryptic-sh/actions/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/kryptic-sh/actions/releases/tag/v0.1.0
