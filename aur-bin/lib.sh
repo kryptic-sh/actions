@@ -17,11 +17,6 @@ is_dependency() {
   [[ "$1" =~ $pattern ]]
 }
 
-# One entry of license: an SPDX identifier.
-is_license_id() {
-  [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9.+-]*$ ]]
-}
-
 # The release asset name pattern: a file name with {NAME}, {VERSION} and {ARCH}
 # in it, the last two required (without them the two architectures, or two
 # versions, would name one file).
@@ -55,30 +50,6 @@ is_arch_list() {
   done
 }
 
-# Prints the checksum of an architecture from a list of arch=sum pairs.
-#   checksum_for <arch> <pairs>
-checksum_for() {
-  local pair
-  for pair in $2; do
-    if [ "${pair%%=*}" = "$1" ]; then
-      printf '%s\n' "${pair#*=}"
-      return 0
-    fi
-  done
-  return 1
-}
-
-# Prints the SHA-256 a `.sha256` file holds: the first field of its first line,
-# 64 lower-case hex digits. Fails, printing nothing, for an empty file or any
-# other first field.
-#   checksum_of_file <file>
-checksum_of_file() {
-  local sum
-  sum=$(awk 'NR == 1 { print $1; exit }' "$1")
-  [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || return 1
-  printf '%s\n' "$sum"
-}
-
 # Prints the values of a key in a .SRCINFO, one per line.
 #   srcinfo_values <file> <key>
 srcinfo_values() {
@@ -109,6 +80,8 @@ render_generated() {
   local arches="${15}" checksums="${16}"
   local asset base bin shell dest arch
   local -a words=() entries=()
+  # `read -d ''` takes the whole string, newlines included, as the lists are
+  # whitespace-separated; plain `read` stops at the first newline.
   # shellcheck disable=SC2016 # the PKGBUILD's own variable
   base="https://github.com/${repository}/releases/download/v\${pkgver}"
 
@@ -125,16 +98,16 @@ pkgver=$version
 pkgrel=$pkgrel
 pkgdesc="$description"
 PKGBUILD
-  read -r -a words <<<"$arches"
+  read -r -d '' -a words <<<"$arches" || true
   printf 'arch=(%s)\n' "$(quoted_words "${words[@]}")"
   echo "url=\"$url\""
-  read -r -a words <<<"$license"
+  read -r -d '' -a words <<<"$license" || true
   printf 'license=(%s)\n' "$(quoted_words "${words[@]}")"
   cat <<PKGBUILD
 provides=("\$_pkgname=\$pkgver")
 conflicts=("\$_pkgname")
 PKGBUILD
-  read -r -a words <<<"$depends"
+  read -r -d '' -a words <<<"$depends" || true
   [ "${#words[@]}" -eq 0 ] || printf 'depends=(%s)\n' "$(quoted_words "${words[@]}")"
   # Blank lines are not entries.
   mapfile -t entries < <(grep -v '^[[:space:]]*$' <<<"$optdepends" || true)
@@ -150,7 +123,7 @@ PKGBUILD
     echo "sha256sums_$arch=('$(checksum_for "$arch" "$checksums")')"
   done
   printf '\npackage() {\n'
-  read -r -a words <<<"$binaries"
+  read -r -d '' -a words <<<"$binaries" || true
   for bin in "${words[@]}"; do
     echo "    install -Dm755 \"\$srcdir/$bin\" \"\$pkgdir/usr/bin/$bin\""
   done

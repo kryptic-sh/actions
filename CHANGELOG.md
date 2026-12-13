@@ -32,6 +32,28 @@ and this project adheres to
   `pkgrel`, `directory`, `pkgbuild`, `srcinfo` and `pushed`. The SSH key is
   written to a mode 600 file, only the pushing step sees it, and ssh pins the
   AUR's host keys with `StrictHostKeyChecking=yes`.
+- `brew-tap`: renders a release's Homebrew formula and pushes it to
+  `Formula/<name>.rb` of `kryptic-sh/homebrew-tap` (branch `main`, over
+  `git@github.com:kryptic-sh/homebrew-tap.git`) with the commit message
+  `<name> <version>`, or does nothing when the tap is up to date. Checksums come
+  from the release's `.sha256` assets, downloaded with `curl -fsSL`; a missing,
+  empty or malformed one fails the action. The formula is checked against the
+  release (its class, exactly one `version` line that is the release's, one
+  `url` and `sha256` for each target, each `url` the release asset the checksum
+  came from and in the branch of its own OS and CPU, no `{PLACEHOLDER}` left)
+  whether it was generated or a template, then `brew style` runs on
+  `Formula/<name>.rb` with the Homebrew the runner has; the action fails where
+  there is none. Inputs: `ssh-key`, `name`, `version`, `tag`, `description`,
+  `homepage`, `license` (several identifiers mean `any_of`), `binaries`,
+  `completions`, `man`, `asset` (`{NAME}-v{VERSION}-{TARGET}.tar.gz`), `targets`
+  (`aarch64` and `x86_64` with `apple-darwin` or `unknown-linux-gnu`, both
+  architectures of each OS named; macOS by default), `template` (a repo's
+  `pkg/homebrew/<name>.rb.in` with `{VERSION}` and `{SHA256_AARCH64_DARWIN}`,
+  `{SHA256_X86_64_DARWIN}`, `{SHA256_AARCH64_LINUX}` or `{SHA256_X86_64_LINUX}`
+  for each of `targets` filled in) and `dry-run`. Outputs: `name`, `version`,
+  `directory`, `formula` and `pushed`. The SSH key is written to a mode 600
+  file, only the pushing step sees it, and ssh pins GitHub's host keys with
+  `StrictHostKeyChecking=yes`.
 
 ## [0.5.0] - 2026-12-14
 

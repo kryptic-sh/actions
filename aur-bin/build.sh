@@ -67,6 +67,12 @@ image=${INPUT_IMAGE:-}
 repository=${GITHUB_REPOSITORY:-}
 base_url=${AUR_BIN_TEST_BASE_URL:-}
 
+# The lists are whitespace-separated, a newline (a YAML block scalar) included:
+# one space between words, so that what is checked is what is rendered.
+for list in arches license binaries depends; do
+  printf -v "$list" '%s' "${!list//[$'\t\n\r']/ }"
+done
+
 for flag in dry_run completions man; do
   case "${!flag}" in
     true | false) ;;

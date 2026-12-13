@@ -143,6 +143,13 @@ render_generated hjkl 0.9.0 1 'M <m at x>' 'An editor' https://x.invalid MIT "" 
 has "$scratch/hjkl-x86" "arch=('x86_64')"
 has "$scratch/hjkl-x86" "sha256sums_x86_64=('$sum_x86_64')"
 lacks "$scratch/hjkl-x86" aarch64
+# Lists on several lines are the whole list, not their first line.
+render_generated hjkl 0.9.0 1 'M <m at x>' 'An editor' https://x.invalid $'MIT\nApache-2.0' $'libxcb\nglibc>=2.39' "" \
+  $'hjkl\nhjkl-extra' false false kryptic-sh/hjkl "$pattern" $'x86_64\naarch64' "x86_64=$sum_x86_64 aarch64=$sum_aarch64" >"$scratch/hjkl-lines"
+has "$scratch/hjkl-lines" "arch=('x86_64' 'aarch64')"
+has "$scratch/hjkl-lines" "license=('MIT' 'Apache-2.0')"
+has "$scratch/hjkl-lines" "depends=('libxcb' 'glibc>=2.39')"
+has "$scratch/hjkl-lines" $'    install -Dm755 "$srcdir/hjkl-extra" "$pkgdir/usr/bin/hjkl-extra"'
 echo "ok: generated PKGBUILD with and without depends, optdepends, completions and man"
 
 printf '%s\n' 'pkgver={VERSION}' "sha256sums_x86_64=('{SHA256_X86_64}')" \
@@ -249,6 +256,11 @@ echo "ok: no refusal started a container"
 # A container that succeeds and writes nothing is an error, not an empty file.
 printf '#!/usr/bin/env bash\nexit 0\n' >"$scratch/bin/docker"
 expect_fail "a container that wrote no .SRCINFO" "wrote no .SRCINFO"
+# Architectures on separate lines are both used: the second one's checksum is
+# fetched, which the build reaches before it starts the container.
+expect_fail "arches on separate lines are all used" \
+  "Downloading http://127.0.0.1:${port}/fixtool-v1.0.0-aarch64-unknown-linux-gnu.tar.gz.sha256" \
+  INPUT_ARCHES=$'x86_64\naarch64'
 rm "$scratch/bin/docker"
 # The checksums were fetched the way the docs say: curl -fsSL, with the URL of
 # the release directory the test hook names.

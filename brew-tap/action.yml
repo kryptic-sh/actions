@@ -1,0 +1,140 @@
+name: brew-tap
+description: >-
+  Render a release's Homebrew formula, check it with `brew style`, and push it
+  to the kryptic-sh/homebrew-tap tap.
+author: kryptic-sh
+inputs:
+  ssh-key:
+    description: >-
+      Private key with write access to kryptic-sh/homebrew-tap (a deploy key),
+      from a secret (the BREW_SSH_KEY of the release environment). Needed unless
+      dry-run is true.
+    required: false
+    default: ''
+  name:
+    description: >-
+      Upstream name, as the release assets are named, and the formula's name.
+      Default is the repository's name.
+    required: false
+    default: ''
+  version:
+    description: >-
+      Formula version, digits and letters with . _ and + (no hyphen). Default is
+      the tag without its v. A real run requires it to match the tag.
+    required: false
+    default: ''
+  tag:
+    description: The release tag, vX.Y.Z.
+    required: false
+    default: ${{ github.ref_name }}
+  description:
+    description: One-line description. Required unless template is set.
+    required: false
+    default: ''
+  homepage:
+    description: Formula homepage. Default is the repository's URL.
+    required: false
+    default: ''
+  license:
+    description: >-
+      Whitespace-separated SPDX identifiers; several mean any of them. Required
+      unless template is set.
+    required: false
+    default: ''
+  binaries:
+    description: >-
+      Whitespace-separated binaries in the tarball to install in bin. Default is
+      the formula name.
+    required: false
+    default: ''
+  completions:
+    description: >-
+      Install bash, zsh and fish completions from `<name> --completions
+      <shell>`.
+    required: false
+    default: 'false'
+  man:
+    description: Install the man page from `<name> --man`.
+    required: false
+    default: 'false'
+  asset:
+    description: >-
+      Release asset name, with {NAME}, {VERSION} and {TARGET} filled in, one
+      tarball per target. Each has a `.sha256` asset beside it.
+    required: false
+    default: '{NAME}-v{VERSION}-{TARGET}.tar.gz'
+  targets:
+    description: >-
+      Whitespace-separated targets the release ships a tarball and `.sha256`
+      for: aarch64 and x86_64 with apple-darwin or unknown-linux-gnu. Both
+      architectures of each OS it names. A template holds a {SHA256_<ARCH>_<OS>}
+      placeholder for each of them and for no other.
+    required: false
+    default: aarch64-apple-darwin x86_64-apple-darwin
+  template:
+    description: >-
+      Path of a repo's formula template, used instead of generating a formula.
+      {VERSION} and a {SHA256_AARCH64_DARWIN}, {SHA256_X86_64_DARWIN},
+      {SHA256_AARCH64_LINUX} or {SHA256_X86_64_LINUX} for each of targets are
+      filled in; any other {PLACEHOLDER} fails the action.
+    required: false
+    default: ''
+  dry-run:
+    description: >-
+      Render and check the formula, downloading the .sha256 files, and push
+      nothing.
+    required: false
+    default: 'false'
+
+outputs:
+  name:
+    description: The formula's name.
+    value: ${{ steps.render.outputs.name }}
+  version:
+    description: The formula's version.
+    value: ${{ steps.render.outputs.version }}
+  directory:
+    description: >-
+      Absolute path of the directory the formula was rendered into, under the
+      runner's temp directory.
+    value: ${{ steps.render.outputs.directory }}
+  formula:
+    description:
+      Absolute path of the rendered formula, `<directory>/Formula/<name>.rb`.
+    value: ${{ steps.render.outputs.formula }}
+  pushed:
+    description: >-
+      'true' when a commit was pushed to the tap, 'false' for a dry run or when
+      the tap already had this formula.
+    value: ${{ steps.push.outputs.pushed }}
+
+runs:
+  using: composite
+  steps:
+    - id: render
+      shell: bash
+      env:
+        INPUT_NAME: ${{ inputs.name }}
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_TAG: ${{ inputs.tag }}
+        INPUT_DESCRIPTION: ${{ inputs.description }}
+        INPUT_HOMEPAGE: ${{ inputs.homepage }}
+        INPUT_LICENSE: ${{ inputs.license }}
+        INPUT_BINARIES: ${{ inputs.binaries }}
+        INPUT_COMPLETIONS: ${{ inputs.completions }}
+        INPUT_MAN: ${{ inputs.man }}
+        INPUT_ASSET: ${{ inputs.asset }}
+        INPUT_TARGETS: ${{ inputs.targets }}
+        INPUT_TEMPLATE: ${{ inputs.template }}
+        INPUT_DRY_RUN: ${{ inputs.dry-run }}
+      run: bash "${{ github.action_path }}/build.sh"
+    # Only this step sees the key.
+    - id: push
+      shell: bash
+      env:
+        INPUT_SSH_KEY: ${{ inputs.ssh-key }}
+        INPUT_DRY_RUN: ${{ inputs.dry-run }}
+        BREW_DIRECTORY: ${{ steps.render.outputs.directory }}
+        BREW_NAME: ${{ steps.render.outputs.name }}
+        BREW_VERSION: ${{ steps.render.outputs.version }}
+      run: bash "${{ github.action_path }}/push.sh"

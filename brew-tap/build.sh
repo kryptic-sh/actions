@@ -1,0 +1,251 @@
+#!/usr/bin/env bash
+# Renders the Homebrew formula for a release's prebuilt tarballs, checks it
+# against the release, and runs `brew style` on it. Pushes nothing: push.sh
+# does that.
+#
+# Inputs arrive through the environment (set by action.yml):
+#   INPUT_NAME         upstream name, as the release assets are named, and the
+#                      formula's name. Empty is the repository's name
+#   INPUT_VERSION      formula version; empty takes it from INPUT_TAG
+#   INPUT_TAG          the release tag, "vX.Y.Z"
+#   INPUT_DESCRIPTION  one-line description (generated formula)
+#   INPUT_HOMEPAGE     homepage; empty is the repository's URL
+#   INPUT_LICENSE      whitespace-separated SPDX identifiers (generated);
+#                      several mean any of them
+#   INPUT_BINARIES     whitespace-separated binaries to install in bin; empty is
+#                      the formula name
+#   INPUT_COMPLETIONS  "true" installs `<name> --completions <shell>` output
+#   INPUT_MAN          "true" installs `<name> --man` output as a man page
+#   INPUT_ASSET        release asset name with {NAME}, {VERSION} and {TARGET}
+#   INPUT_TARGETS      whitespace-separated release targets the formula
+#                      downloads, both architectures of each OS: aarch64 and
+#                      x86_64 with apple-darwin or unknown-linux-gnu
+#   INPUT_TEMPLATE     a repo's formula template, used instead of generating one
+#   INPUT_DRY_RUN      "true" marks a rehearsal (push.sh pushes nothing)
+#   GITHUB_REPOSITORY  owner/name of the repository the release is in
+#   GITHUB_OUTPUT      where the outputs are written, when set
+#   RUNNER_TEMP        where the rendered files are left (brew-tap-out/<name>)
+#
+# Test hooks, not part of the interface:
+#   BREW_TAP_TEST_BASE_URL, an http://127.0.0.1 or http://localhost URL,
+#   replaces the release's download directory the .sha256 files are fetched
+#   from.
+#   BREW_TAP_TEST_BREW, the path of an executable, replaces the `brew` that
+#   styles the formula.
+set -euo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=lib.sh
+source "$here/lib.sh"
+
+fail() {
+  echo "::error::$*"
+  exit 1
+}
+
+name=${INPUT_NAME:-}
+tag=${INPUT_TAG:-}
+version=${INPUT_VERSION:-}
+description=${INPUT_DESCRIPTION:-}
+homepage=${INPUT_HOMEPAGE:-}
+license=${INPUT_LICENSE:-}
+binaries=${INPUT_BINARIES:-}
+completions=${INPUT_COMPLETIONS:-false}
+man=${INPUT_MAN:-false}
+asset_pattern=${INPUT_ASSET:-}
+targets=${INPUT_TARGETS:-}
+template=${INPUT_TEMPLATE:-}
+dry_run=${INPUT_DRY_RUN:-false}
+repository=${GITHUB_REPOSITORY:-}
+base_url=${BREW_TAP_TEST_BASE_URL:-}
+brew_hook=${BREW_TAP_TEST_BREW:-}
+
+# The lists are whitespace-separated, a newline (a YAML block scalar) included:
+# one space between words, so that what is checked is what is rendered.
+for list in targets license binaries; do
+  printf -v "$list" '%s' "${!list//[$'\t\n\r']/ }"
+done
+
+for flag in dry_run completions man; do
+  case "${!flag}" in
+    true | false) ;;
+    *) fail "${flag//_/-} must be 'true' or 'false', got '${!flag}'" ;;
+  esac
+done
+
+[[ "$repository" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] ||
+  fail "GITHUB_REPOSITORY '${repository}' is not owner/name"
+[ -n "$name" ] || name=${repository#*/}
+is_formula_name "$name" ||
+  fail "name '${name}' is not a formula name (lower-case letters, digits and hyphens, starting with a letter)"
+is_target_list "$targets" ||
+  fail "targets '${targets}' must be aarch64 and x86_64 with apple-darwin or unknown-linux-gnu, each once"
+targets_cover_both_arches "$targets" ||
+  fail "targets '${targets}' must hold both aarch64 and x86_64 for each OS it names"
+read -r -a target_list <<<"$targets"
+targets="${target_list[*]}"
+is_asset_pattern "$asset_pattern" ||
+  fail "asset '${asset_pattern}' must be a file name with {VERSION} and {TARGET} in it"
+
+# A real run publishes under the tag, so the tag must be a version tag whatever
+# the version input says.
+if [ "$dry_run" = false ]; then
+  version_of_tag "$tag" >/dev/null ||
+    fail "tag '${tag}' does not start with 'v'; formulas are published from vX.Y.Z tags"
+fi
+if [ -z "$version" ]; then
+  version=$(version_of_tag "$tag") ||
+    fail "tag '${tag}' does not start with 'v'; set version, or run on a vX.Y.Z tag"
+fi
+is_formula_version "$version" ||
+  fail "version '${version}' is not a formula version (digits and letters, with . _ and +; no hyphen)"
+if [ "$dry_run" = false ] && [ "$version" != "${tag#v}" ]; then
+  fail "version '${version}' is not the tag '${tag}' without its 'v'"
+fi
+
+if [ -z "$template" ]; then
+  [ -n "$homepage" ] || homepage="https://github.com/${repository}"
+  for field in description homepage; do
+    is_formula_text "${!field}" ||
+      fail "$field is empty or has a quote, \$, backtick, backslash, #{ or control character in it"
+  done
+  [ -n "$license" ] || fail "license is empty (needed unless template is set)"
+  [ -n "$binaries" ] || binaries=$name
+  # Unquoted on purpose: whitespace-separated lists.
+  for word in $license; do
+    is_license_id "$word" || fail "license '${word}' is not an SPDX identifier"
+  done
+  for word in $binaries; do
+    is_word "$word" || fail "'${word}' is not a valid binary name"
+  done
+  if [ "$completions" = true ] || [ "$man" = true ]; then
+    [[ " ${binaries//[$'\t\n']/ } " == *" $name "* ]] ||
+      fail "completions and man run '${name}' from the tarball, but binaries does not install it"
+  fi
+elif [ ! -f "$template" ]; then
+  fail "template '${template}' does not exist"
+fi
+
+if [ -n "$base_url" ]; then
+  [[ "$base_url" =~ ^http://(127\.0\.0\.1|localhost)(:[0-9]+)?(/|$) ]] ||
+    fail "BREW_TAP_TEST_BASE_URL must be an http://127.0.0.1 or http://localhost URL, got '${base_url}'"
+  echo "::warning::BREW_TAP_TEST_BASE_URL is set: checksums come from ${base_url}. This is for tests only."
+else
+  base_url="https://github.com/${repository}/releases/download/v${version}"
+fi
+
+# GitHub's Ubuntu runners have Homebrew installed under
+# /home/linuxbrew/.linuxbrew but not on the PATH, so look there when the PATH
+# has none. A runner without Homebrew has no way to style the formula, and a
+# formula that was not styled is not published.
+if [ -n "$brew_hook" ]; then
+  echo "::warning::BREW_TAP_TEST_BREW is set: styling with ${brew_hook}. This is for tests only."
+  brew=$brew_hook
+elif ! brew=$(command -v brew); then
+  brew="${HOMEBREW_PREFIX:-/home/linuxbrew/.linuxbrew}/bin/brew"
+fi
+[ -x "$brew" ] || fail "brew is not installed (looked for '${brew}'); run on a runner with Homebrew, such as ubuntu-latest"
+
+scratch=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/brew-tap.XXXXXX")
+trap 'rm -rf -- "$scratch"' EXIT
+
+# Checksums come from the release's .sha256 assets, fetched with a failing
+# download so an error page is never taken for one. Appends `<target>=<sum>`
+# to checksums, rather than printing, so a failure's message is not captured
+# with it.
+#   fetch_checksum <target>
+checksums=""
+fetch_checksum() {
+  local target="$1" asset sum
+  asset=$(expand_asset "$asset_pattern" "$name" "$version" "$target")
+  echo "Downloading ${base_url}/${asset}.sha256"
+  curl -fsSL -o "$scratch/$target.sha256" "${base_url}/${asset}.sha256" ||
+    fail "could not download ${base_url}/${asset}.sha256"
+  sum=$(checksum_of_file "$scratch/$target.sha256") ||
+    fail "${asset}.sha256 does not start with a SHA-256 (64 lower-case hex digits)"
+  checksums+="${checksums:+ }${target}=${sum}"
+}
+for target in $targets; do
+  fetch_checksum "$target"
+done
+
+formula="$scratch/$name.rb"
+if [ -n "$template" ]; then
+  # A template holds a checksum placeholder for each listed target and for no
+  # other: the unlisted ones are left unfilled below.
+  for target in $targets; do
+    grep -qF "{$(placeholder_of "$target")}" "$template" ||
+      fail "template ${template} has no {$(placeholder_of "$target")}, but targets lists ${target}"
+  done
+  render_template "$template" "$version" "$checksums" >"$formula"
+  if ! unfilled=$(unfilled_formula_placeholders "$formula"); then
+    echo "$unfilled"
+    fail "unfilled placeholder in ${template}; only {VERSION} and {SHA256_<ARCH>_<OS>} for each of targets (${targets}) are filled"
+  fi
+else
+  render_generated "$name" "$version" "$description" "$homepage" "$license" \
+    "$binaries" "$completions" "$man" "$repository" "$asset_pattern" \
+    "$targets" "$checksums" >"$formula"
+fi
+echo "::group::${name}.rb"
+cat "$formula"
+echo "::endgroup::"
+
+# What the tap serves is the rendered file, so check it against the release,
+# whichever way it was made.
+class_line="class $(class_of "$name") < Formula"
+[ "$(grep -cxF "$class_line" "$formula")" -eq 1 ] ||
+  fail "the formula does not declare exactly one '${class_line}'"
+mapfile -t formula_versions < <(sed -n 's/^[[:space:]]*version "\([^"]*\)"[[:space:]]*$/\1/p' "$formula")
+[ "${#formula_versions[@]}" -eq 1 ] ||
+  fail "the formula must have exactly one version \"...\" line, it has ${#formula_versions[@]}"
+[ "${formula_versions[0]}" = "$version" ] ||
+  fail "the formula's version '${formula_versions[0]}' is not the release's '${version}'"
+mapfile -t pairs < <(formula_pairs "$formula")
+[ "${#pairs[@]}" -eq "${#target_list[@]}" ] ||
+  fail "the formula has ${#pairs[@]} url and sha256 pairs, but targets lists ${#target_list[@]}"
+# A formula for one OS may keep its urls outside any on_macos or on_linux
+# block; one for both must put each under its own.
+oses=$(target_oses "$targets")
+for target in $targets; do
+  asset=$(expand_asset "$asset_pattern" "$name" "$version" "$target")
+  want_url="https://github.com/${repository}/releases/download/v${version}/${asset}"
+  want_os=$(target_os "$target")
+  want_cpu=$(target_cpu "$target")
+  found=""
+  for pair in "${pairs[@]}"; do
+    read -r pair_os pair_cpu pair_url pair_sha <<<"$pair"
+    if [ "$pair_url" = "$want_url" ]; then
+      found=$pair_sha
+      found_os=$pair_os
+      found_cpu=$pair_cpu
+    fi
+  done
+  [ -n "$found" ] || fail "the formula does not download ${asset}: no url \"${want_url}\""
+  [ "$found" = "$(checksum_for "$target" "$checksums")" ] ||
+    fail "the formula's sha256 for ${asset} is not its checksum from the release"
+  # Apple Silicon must get the arm64 binary: the url sits in its own CPU's
+  # branch, not the other's.
+  { [ "$found_os" = "$want_os" ] || { [ "$found_os" = any ] && [[ "$oses" != *" "* ]]; }; } &&
+    [ "$found_cpu" = "$want_cpu" ] ||
+    fail "the url for ${asset} is not under its own branch: it sits under os '${found_os}' and cpu '${found_cpu}', want os '${want_os}' and cpu '${want_cpu}'"
+done
+
+# Under Formula/, as in the tap, which is where the style cops look.
+out_dir="${RUNNER_TEMP:-$PWD}/brew-tap-out/${name}"
+mkdir -p "$out_dir/Formula"
+cp "$formula" "$out_dir/Formula/$name.rb"
+echo "Styling $out_dir/Formula/$name.rb with ${brew}"
+HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ANALYTICS=1 HOMEBREW_NO_ENV_HINTS=1 \
+  "$brew" style "$out_dir/Formula/$name.rb" ||
+  fail "brew style found offenses in the formula"
+echo "Rendered ${name} ${version} in ${out_dir}"
+
+if [ -n "${GITHUB_OUTPUT:-}" ]; then
+  {
+    echo "name=$name"
+    echo "version=$version"
+    echo "directory=$out_dir"
+    echo "formula=$out_dir/Formula/$name.rb"
+  } >>"$GITHUB_OUTPUT"
+fi

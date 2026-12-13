@@ -10,6 +10,7 @@ is one directory at the repo root, so a caller writes
 | [`github-release`](#github-release)                  | Creates a GitHub release whose body is the changelog's section for the tag.   |
 | [`alpine-apk`](#alpine-apk)                          | Builds an Alpine `.apk` from a release's musl tarball and uploads it.         |
 | [`aur-bin`](#aur-bin)                                | Renders a release's PKGBUILD and `.SRCINFO` and pushes them to the AUR.       |
+| [`brew-tap`](#brew-tap)                              | Renders a release's Homebrew formula and pushes it to the Homebrew tap.       |
 | [`cargo-deny`](#cargo-deny-cargo-audit-and-machete)  | Runs a pinned cargo-deny against the repo's `deny.toml`.                      |
 | [`cargo-audit`](#cargo-deny-cargo-audit-and-machete) | Runs a pinned cargo-audit over the repo's `Cargo.lock`.                       |
 | [`machete`](#cargo-deny-cargo-audit-and-machete)     | Runs a pinned cargo-machete to find unused dependencies.                      |
@@ -364,6 +365,154 @@ The `if:` skips prerelease tags, which the action refuses: a skipped job reports
 allow that one. `environment: release` is where the `AUR_SSH_KEY` secret lives.
 Pass `tag` explicitly when the job can run on a branch (a `workflow_dispatch`),
 as for `alpine-apk`.
+
+## brew-tap
+
+Publishes a release's prebuilt macOS (and optionally Linux) binaries as a
+Homebrew formula in `kryptic-sh/homebrew-tap`, at `Formula/<name>.rb`. For each
+target in `targets` (`aarch64-apple-darwin` and `x86_64-apple-darwin` by
+default) it reads the checksum from the release's `<asset>.sha256` file,
+downloaded with `curl -fsSL` (a missing file, an empty one or an error page
+fails the action; none is ever taken for a checksum), renders the formula, and
+runs `brew style` on it. The caller's job is a plain `ubuntu-latest` job, which
+has Homebrew installed (the action looks for `brew` on the `PATH` and in
+`/home/linuxbrew/.linuxbrew`, and fails if it finds none: a formula that was not
+styled is not published). It needs `actions/checkout` only when it passes
+`template`.
+
+The release's assets are one tarball per target, named by the `asset` input
+(default `<name>-v<version>-<target>.tar.gz`), each with a `.sha256` asset
+beside it, holding the binaries at their top level.
+
+- **Generated formula** (the default): from `name`, `version`, `description`,
+  `homepage`, `license`, `binaries`, `completions`, `man`, `asset` and
+  `targets`. It installs each binary in `bin`, optionally
+  `<name> --completions bash|zsh|fish` output as the shell completions and
+  `<name> --man` output as `man1/<name>.1`, and tests that `<name> --version`
+  prints the formula's version. Several `license` identifiers mean any of them
+  (`license any_of: [...]`). The url and sha256 of each OS are chosen with
+  `if Hardware::CPU.arm?` ... `else` ... `end` (aarch64 first), not with
+  `on_arm` and `on_intel` blocks: `brew style` (the
+  `FormulaAudit/ComponentsOrder` cop) refuses `url` and `sha256` inside those.
+  Homebrew loads a formula on every OS and refuses the whole tap if one has no
+  URL there, so a formula for one OS keeps the `if`/`else` at the top level with
+  `depends_on :macos` (or `:linux`), and one for both puts one in an `on_macos`
+  block and one in an `on_linux` block, so every OS has its URLs. For tmxr's
+  inputs the result installs and tests what tmxr's own `pkg/homebrew/tmxr.rb.in`
+  filled in does (`tests/brew-tap.sh` compares the header fields, the `install`
+  and `test` blocks and the url and sha256 pairs, not the layout).
+- **`template`**: a repo's own formula template, with `{VERSION}` and the
+  `{SHA256_AARCH64_DARWIN}`, `{SHA256_X86_64_DARWIN}`, `{SHA256_AARCH64_LINUX}`
+  and `{SHA256_X86_64_LINUX}` of each target in `targets` filled in, the
+  placeholders the repos use today. It holds a placeholder for each listed
+  target and for no other: a missing one, or one left over for an unlisted
+  target, fails the action, as does any other `{PLACEHOLDER}`. A Ruby `#{...}`
+  interpolation is not a placeholder. The template must itself pass
+  `brew style`: the repos' current templates pick the url with `on_arm` and
+  `on_intel` blocks, which it refuses, so each has to move to the
+  `if Hardware::CPU.arm?` layout above before it is passed here.
+- **Checks**, whichever way the formula was made, on the file that is pushed:
+  the class is the one Homebrew derives from `<name>` (`tmxr` is `Tmxr`), there
+  is exactly one `version` line and it is the release's, there is one `url` and
+  one `sha256` for each target and no other, each `url` is literally
+  `https://github.com/<repository>/releases/download/v<version>/<asset>` for its
+  target's asset, each `sha256` is the checksum fetched for that asset, and each
+  `url` sits in its own target's branch: under `on_macos` or `on_linux` for its
+  OS (or outside both when the targets are one OS's) and in the
+  `if Hardware::CPU.arm?` branch or the `else` of its architecture (`on_arm` and
+  `on_intel` count too), so a template that gives Apple Silicon the x86_64
+  binary fails. A template with a hard-coded version or checksum, a `url` that
+  names another file or an interpolated one, or an extra `url` (a `head` block)
+  fails here. A prerelease tag such as `v1.2.3-rc1` fails because the tap's
+  newest version would become the prerelease. Then `brew style` runs on
+  `Formula/<name>.rb`. `brew audit` is not run: it takes a formula in a tap, not
+  a file.
+- **Real run**: pushes to `git@github.com:kryptic-sh/homebrew-tap.git` branch
+  `main` with the commit message `<name> <version>`, and does nothing when the
+  file is what the tap already has. The tag must start with `v` and `version`
+  must be the tag without it. The key is written to a mode 600 file in a fresh
+  directory and deleted at the end; ssh runs with `StrictHostKeyChecking=yes`
+  against GitHub's host keys pinned in `brew-tap/known_hosts`, and with
+  `-F /dev/null` so the runner's ssh configuration is ignored. The paths in
+  `GIT_SSH_COMMAND` are absolute and set in the script: a `~` in a value from an
+  `env:` block is never expanded, ssh would not find the pinned host keys, and
+  strict checking would fail with "No ED25519 host key is known". Only the step
+  that pushes sees the key, and it is never printed.
+- **Dry run**: renders and checks as above, downloading the `.sha256` files, and
+  pushes nothing, so the release for the tag must exist. To rehearse on a branch
+  pass the last release's `tag`.
+
+### Inputs
+
+| Input         | Default                                    | Meaning                                                                                                                                                                             |
+| ------------- | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ssh-key`     | `''`                                       | A deploy key with write access to the tap. Required unless `dry-run`.                                                                                                               |
+| `name`        | the repository's name                      | Upstream name, as the assets are named, and the formula's name: lower-case letters, digits and hyphens.                                                                             |
+| `version`     | the tag without its v                      | Formula version: digits and letters with `.`, `_` and `+`, no hyphen.                                                                                                               |
+| `tag`         | `github.ref_name`                          | The release tag, `vX.Y.Z`.                                                                                                                                                          |
+| `description` | `''`                                       | One-line description. Required unless `template` is set.                                                                                                                            |
+| `homepage`    | the repository's URL                       | Formula homepage.                                                                                                                                                                   |
+| `license`     | `''`                                       | Whitespace-separated SPDX identifiers; several mean any of them. Required unless `template` is set.                                                                                 |
+| `binaries`    | the formula name                           | Whitespace-separated binaries in the tarball to install in `bin`.                                                                                                                   |
+| `completions` | `false`                                    | Install bash, zsh and fish completions from `<name> --completions <shell>`. Needs `<name>` among `binaries`.                                                                        |
+| `man`         | `false`                                    | Install the man page from `<name> --man`. Needs `<name>` among `binaries`.                                                                                                          |
+| `asset`       | `{NAME}-v{VERSION}-{TARGET}.tar.gz`        | Asset name; `{VERSION}` and `{TARGET}` are required, `{NAME}` is the name.                                                                                                          |
+| `targets`     | `aarch64-apple-darwin x86_64-apple-darwin` | Whitespace-separated targets the release ships a tarball and `.sha256` for: `aarch64` and `x86_64` with `apple-darwin` or `unknown-linux-gnu`, both architectures of each OS named. |
+| `template`    | `''`                                       | Path of a formula template to use instead of generating one.                                                                                                                        |
+| `dry-run`     | `false`                                    | Render and check; push nothing.                                                                                                                                                     |
+
+### Outputs
+
+| Output      | Meaning                                                                                |
+| ----------- | -------------------------------------------------------------------------------------- |
+| `name`      | The formula's name.                                                                    |
+| `version`   | The formula's version.                                                                 |
+| `directory` | Absolute path of the directory the formula was rendered into, under `RUNNER_TEMP`.     |
+| `formula`   | Absolute path of the rendered formula, `<directory>/Formula/<name>.rb`.                |
+| `pushed`    | `true` when a commit was pushed, `false` for a dry run or when the tap was up to date. |
+
+Which repos fit which mode, from their `pkg/homebrew/<name>.rb.in` today (every
+one ships macOS tarballs for both architectures and no Linux one, so the
+defaults for `targets` and `asset` fit them all):
+
+- **Generated**: crcbl, gpur, hjkl, hodl, inbx, krypt, lyr and pikr (a binary
+  and a `--version` test), and tmxr, hrdr, infr and sqeel with
+  `completions: 'true'` and `man: 'true'` (sqeel writes its man page through
+  `File.write` and `man1.install`, which installs the same `man1/sqeel.1`). They
+  differ only in `description` and `homepage`; the generated formula's header
+  comment names the action in place of the repo's template, and the url choice
+  is `if Hardware::CPU.arm?` in place of `on_arm` and `on_intel` (which
+  `brew style` refuses); what the formula installs and tests is the same. Their
+  templates are not used.
+- **Template**: gatr and hudr (a second `test` assertion) and grft (a `caveats`
+  block). Each of these three templates uses `on_arm` and `on_intel` and has to
+  be rewritten to the `if Hardware::CPU.arm?` layout before `brew style` accepts
+  it. buffr is a Homebrew Cask pushed to `Casks/buffr.rb`, which this action
+  does not do.
+
+```yaml
+brew:
+  needs: [publish-github-release]
+  runs-on: ubuntu-latest
+  environment: release
+  if: ${{ !contains(github.ref_name, '-') }}
+  steps:
+    - uses: kryptic-sh/actions/brew-tap@v0.6.0
+      with:
+        ssh-key: ${{ secrets.BREW_SSH_KEY }}
+        description:
+          Tmux-style terminal multiplexer for Linux, macOS and Windows
+        license: MIT
+        completions: 'true'
+        man: 'true'
+```
+
+The `if:` skips prerelease tags, which the action refuses: a skipped job reports
+`skipped`, so a verdict job that requires every result to be `success` must
+allow that one. `environment: release` is where the `BREW_SSH_KEY` secret lives.
+Pass `tag` explicitly when the job can run on a branch (a `workflow_dispatch`),
+as for `alpine-apk`. A repo with a template adds `actions/checkout` and
+`template: pkg/homebrew/<name>.rb.in`.
 
 ## cargo-deny, cargo-audit and machete
 

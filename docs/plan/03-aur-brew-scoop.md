@@ -8,8 +8,9 @@ checksums), with a `template` input for a repo's own `pkg/*` file instead.
   Arch container run by the action (keyring refresh, then `pacman -Su`, never
   `-Sy` alone), for `x86_64` and `aarch64` or either, and pushes to
   `aur.archlinux.org/<name>-bin.git` with an SSH key input.
-- `brew-tap`: renders the formula and pushes it to `kryptic-sh/homebrew-tap`
-  with an SSH key input.
+- `brew-tap` (built, awaiting its tag): renders the formula for macOS and/or
+  Linux targets and pushes it to `kryptic-sh/homebrew-tap` with an SSH key
+  input; `brew style` checks it, `brew audit` is left in the backlog.
 - `scoop-bucket`: renders the manifest and pushes it to
   `kryptic-sh/scoop-bucket` with an SSH key input.
 - Checksums come from the release's `.sha256` assets, downloaded with

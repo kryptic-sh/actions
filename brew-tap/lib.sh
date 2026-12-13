@@ -1,0 +1,355 @@
+#!/usr/bin/env bash
+# Pure helpers for build.sh, kept apart so tests/brew-tap.sh can source and
+# check them without running a build.
+
+# shellcheck source=../lib/package-checks.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/package-checks.sh"
+
+# The release targets a formula can download, one tarball each. A formula
+# needs a URL on every OS and architecture Homebrew loads it for, so a target
+# list holds both architectures of each OS it names (targets_cover_both_arches).
+BREW_TARGETS="aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu"
+
+# A formula's file name and the class Homebrew derives from it: lower-case
+# letters, digits and hyphens, starting with a letter.
+is_formula_name() {
+  [[ "$1" =~ ^[a-z][a-z0-9]*(-[a-z0-9]+)*$ ]]
+}
+
+# The Ruby class of a formula name: tmxr is Tmxr, foo-bar is FooBar.
+#   class_of <name>
+class_of() {
+  local part out=""
+  local -a parts=()
+  IFS=- read -r -a parts <<<"$1"
+  for part in "${parts[@]}"; do
+    out+="${part^}"
+  done
+  printf '%s\n' "$out"
+}
+
+# A formula version: it is written inside double quotes and into URLs. No
+# hyphen, so a prerelease tag such as v1.2.3-rc1 is refused and never becomes
+# the tap's newest version.
+is_formula_version() {
+  [[ "$1" =~ ^[0-9][0-9A-Za-z._+]*$ ]]
+}
+
+# Free text written inside the formula's double quotes: what is_plain_text
+# allows, and no `#{` or `#@`, which Ruby interpolates inside double quotes.
+is_formula_text() {
+  is_plain_text "$1" && [[ "$1" != *'#{'* && "$1" != *'#@'* ]]
+}
+
+# The release asset name pattern: a file name with {NAME}, {VERSION} and
+# {TARGET} in it, the last two required (without them the targets, or two
+# versions, would name one file).
+is_asset_pattern() {
+  local pattern='^[A-Za-z0-9._+{}-]+$'
+  [[ "$1" =~ $pattern && "$1" == *'{VERSION}'* && "$1" == *'{TARGET}'* ]]
+}
+
+# Prints the asset name.
+#   expand_asset <pattern> <name> <version> <target>
+expand_asset() {
+  local pattern="$1"
+  pattern=${pattern//'{NAME}'/$2}
+  pattern=${pattern//'{VERSION}'/$3}
+  printf '%s\n' "${pattern//'{TARGET}'/$4}"
+}
+
+# A non-empty, duplicate-free list of release targets.
+is_target_list() {
+  local target seen=" "
+  [ -n "${1//[[:space:]]/}" ] || return 1
+  for target in $1; do
+    [[ " $BREW_TARGETS " == *" $target "* ]] || return 1
+    [[ "$seen" != *" $target "* ]] || return 1
+    seen+="$target "
+  done
+}
+
+# Success when each OS in a target list has both of its architectures.
+#   targets_cover_both_arches <targets>
+targets_cover_both_arches() {
+  local target
+  for target in $1; do
+    [[ " $1 " == *" aarch64-${target#*-} "* && " $1 " == *" x86_64-${target#*-} "* ]] || return 1
+  done
+}
+
+# Prints the OSes of a target list, each once, in the order they appear.
+#   target_oses <targets>
+target_oses() {
+  local target os oses=""
+  for target in $1; do
+    os=$(target_os "$target")
+    [[ " $oses " == *" $os "* ]] || oses+="${oses:+ }$os"
+  done
+  printf '%s\n' "$oses"
+}
+
+# macos or linux.
+#   target_os <target>
+target_os() {
+  case "$1" in
+    *-apple-darwin) echo macos ;;
+    *-unknown-linux-gnu) echo linux ;;
+    *) return 1 ;;
+  esac
+}
+
+# arm or intel, the two CPUs of a formula's url choice.
+#   target_cpu <target>
+target_cpu() {
+  case "$1" in
+    aarch64-*) echo arm ;;
+    x86_64-*) echo intel ;;
+    *) return 1 ;;
+  esac
+}
+
+# The template placeholder holding a target's checksum: the repos' own names,
+# {SHA256_AARCH64_DARWIN} and {SHA256_X86_64_DARWIN}, and for Linux
+# {SHA256_AARCH64_LINUX} and {SHA256_X86_64_LINUX}.
+#   placeholder_of <target>
+placeholder_of() {
+  local arch=${1%%-*} os
+  case "$(target_os "$1")" in
+    macos) os=DARWIN ;;
+    linux) os=LINUX ;;
+  esac
+  printf 'SHA256_%s_%s\n' "${arch^^}" "$os"
+}
+
+# Prints one `<os> <cpu> <url> <sha256>` line per url line of a formula, in
+# file order: where the url sits, then its value and the value of the sha256
+# line that follows it, or `-` where the next line of either kind is another
+# url or there is no sha256. <os> is macos or linux inside an `on_macos` or
+# `on_linux` block, <cpu> is arm or intel inside an `on_arm` or `on_intel`
+# block or the branch of an `if Hardware::CPU.arm?` (or `intel?`) and its
+# `else`; either is `any` outside such a block. A value is what sits between
+# the double quotes on the line, so an interpolated or unquoted url is read as
+# it is written and fails the comparison. Nesting is followed by counting the
+# Ruby blocks that open (`class`, `def`, `if`, `unless`, `case`, `... do`) and
+# `end`, and heredoc bodies, comments and trailing comments are skipped; every
+# `elsif` and `else` takes the CPU opposite to the `if`'s.
+#   formula_pairs <file>
+formula_pairs() {
+  awk '
+    function value(line) {
+      sub(/^[^"]*"/, "", line)
+      sub(/"[^"]*$/, "", line)
+      return line
+    }
+    function where(kind,    i, found) {
+      found = "any"
+      for (i = depth; i >= 1; i--) {
+        if (substr(stack[i], 1, length(kind) + 1) == kind "=") {
+          return substr(stack[i], length(kind) + 2)
+        }
+      }
+      return found
+    }
+    function emit_url() {
+      if (url != "") print urlos, urlcpu, url, "-"
+    }
+    /^[[:space:]]*#/ { next }
+    {
+      if (heredoc != "") {
+        trimmed = $0
+        gsub(/^[[:space:]]+|[[:space:]]+$/, "", trimmed)
+        if (trimmed == heredoc) heredoc = ""
+        next
+      }
+      # A trailing comment, so a `do` or `end` in it is not a block.
+      sub("[[:space:]]+#[^\"" q "]*$", "")
+      if (match($0, "<<[~-]?[\"" q "]?[A-Za-z_]+")) {
+        word = substr($0, RSTART, RLENGTH)
+        sub("^<<[~-]?[\"" q "]?", "", word)
+        heredoc = word
+      }
+    }
+    /^[[:space:]]*(class|def|if|unless|case)[[:space:]]/ || /[[:space:]]do([[:space:]]*\|[^|]*\|)?[[:space:]]*$/ {
+      label = "-"
+      if ($0 ~ /^[[:space:]]*on_macos[[:space:]]+do/) label = "os=macos"
+      else if ($0 ~ /^[[:space:]]*on_linux[[:space:]]+do/) label = "os=linux"
+      else if ($0 ~ /^[[:space:]]*on_arm[[:space:]]+do/) label = "cpu=arm"
+      else if ($0 ~ /^[[:space:]]*on_intel[[:space:]]+do/) label = "cpu=intel"
+      else if ($0 ~ /^[[:space:]]*if[[:space:]]+Hardware::CPU\.arm\?/) label = "cpu=arm"
+      else if ($0 ~ /^[[:space:]]*if[[:space:]]+Hardware::CPU\.intel\?/) label = "cpu=intel"
+      stack[++depth] = label
+      opened[depth] = label
+      next
+    }
+    /^[[:space:]]*(else|elsif[[:space:]].*)[[:space:]]*$/ {
+      # The opposite of what the `if` opened with, never of the branch before:
+      # in `if arm? ... elsif x ... else ...` the else runs on intel only.
+      if (opened[depth] == "cpu=arm") stack[depth] = "cpu=intel"
+      else if (opened[depth] == "cpu=intel") stack[depth] = "cpu=arm"
+      next
+    }
+    /^[[:space:]]*end[[:space:]]*$/ {
+      if (depth > 0) depth--
+      next
+    }
+    /^[[:space:]]*url[[:space:]]/ {
+      emit_url()
+      url = value($0)
+      urlos = where("os")
+      urlcpu = where("cpu")
+      next
+    }
+    /^[[:space:]]*sha256[[:space:]]/ {
+      if (url == "") print "any", "any", "-", value($0)
+      else print urlos, urlcpu, url, value($0)
+      url = ""
+      next
+    }
+    END { emit_url() }
+  ' q="'" "$1"
+}
+
+# Prints any "{PLACEHOLDER}" left in a rendered formula. A Ruby `#{...}` is an
+# interpolation, not a placeholder. Success when there is none.
+unfilled_formula_placeholders() {
+  ! grep -nE '(^|[^#])\{[A-Z][A-Z0-9_]*\}' "$1"
+}
+
+# Prints the url and sha256 blocks of one target, indented by <indent>.
+#   url_block <indent> <url> <sha256>
+url_block() {
+  printf '%surl "%s"\n%ssha256 "%s"\n' "$1" "$2" "$1" "$3"
+}
+
+# Prints the url and sha256 of one OS's two targets, the arm one when
+# Homebrew runs on arm and the intel one otherwise, indented by <indent>:
+#   if Hardware::CPU.arm?
+#     url ...
+#     sha256 ...
+#   else
+#     url ...
+#     sha256 ...
+#   end
+# Homebrew's style cops refuse url and sha256 inside on_arm and on_intel.
+#   os_blocks <indent> <os> <base-url> <name> <version> <asset-pattern>
+#     <targets> <checksums>
+os_blocks() {
+  local indent="$1" os="$2" base="$3" name="$4" version="$5" pattern="$6"
+  local targets="$7" checksums="$8" target asset cpu
+  for cpu in arm intel; do
+    for target in $targets; do
+      [ "$(target_os "$target")" = "$os" ] && [ "$(target_cpu "$target")" = "$cpu" ] || continue
+      asset=$(expand_asset "$pattern" "$name" "$version" "$target")
+      if [ "$cpu" = arm ]; then
+        printf '%sif Hardware::CPU.arm?\n' "$indent"
+      else
+        printf '%selse\n' "$indent"
+      fi
+      url_block "$indent  " "${base}/${asset}" "$(checksum_for "$target" "$checksums")"
+    done
+  done
+  printf '%send\n' "$indent"
+}
+
+# Prints words as a Ruby array body: "a", "b".
+quoted_words() {
+  local word out=""
+  for word in "$@"; do
+    out+="${out:+, }\"${word}\""
+  done
+  printf '%s' "$out"
+}
+
+# Prints the generated formula.
+#   render_generated <name> <version> <description> <homepage> <license>
+#     <binaries> <completions> <man> <repository> <asset-pattern> <targets>
+#     <checksums>
+# <license> and <binaries> are whitespace-separated, several licenses meaning
+# any of them; <checksums> is whitespace-separated `<target>=<sha256>` pairs,
+# one per target; <completions> and <man> are "true" or "false".
+render_generated() {
+  local name="$1" version="$2" description="$3" homepage="$4" license="$5"
+  local binaries="$6" completions="$7" man="$8" repository="$9"
+  local pattern="${10}" targets="${11}" checksums="${12}"
+  local bin target os only_os="" oses base
+  local -a words=()
+  # `read -d ''` takes the whole string, newlines included, as the lists are
+  # whitespace-separated; plain `read` stops at the first newline.
+  base="https://github.com/${repository}/releases/download/v${version}"
+
+  oses=$(target_oses "$targets")
+  [[ "$oses" == *" "* ]] || only_os=$oses
+
+  cat <<FORMULA
+# Auto-generated by kryptic-sh/actions (brew-tap). Source: https://github.com/$repository
+# Edits made directly to this file in the tap will be overwritten on the
+# next release. To change this formula, change the upstream repo's release job.
+class $(class_of "$name") < Formula
+  desc "$description"
+  homepage "$homepage"
+  version "$version"
+FORMULA
+  read -r -d '' -a words <<<"$license" || true
+  if [ "${#words[@]}" -eq 1 ]; then
+    printf '  license "%s"\n' "${words[0]}"
+  else
+    printf '  license any_of: [%s]\n' "$(quoted_words "${words[@]}")"
+  fi
+  echo
+  if [ -n "$only_os" ]; then
+    # Only the platform's own blocks have URLs, but Homebrew loads the formula
+    # on every OS.
+    cat <<FORMULA
+  # Homebrew loads each formula for every OS and architecture when it taps
+  # the tap, and refuses the whole tap if one has no URL there, so the URLs
+  # stay outside \`on_$only_os\`; \`depends_on :$only_os\` keeps it to $only_os.
+  depends_on :$only_os
+
+FORMULA
+    os_blocks "  " "$only_os" "$base" "$name" "$version" "$pattern" "$targets" "$checksums"
+  else
+    for os in macos linux; do
+      printf '  on_%s do\n' "$os"
+      os_blocks "    " "$os" "$base" "$name" "$version" "$pattern" "$targets" "$checksums"
+      printf '  end\n'
+    done
+  fi
+  printf '\n  def install\n'
+  read -r -d '' -a words <<<"$binaries" || true
+  for bin in "${words[@]}"; do
+    printf '    bin.install "%s"\n' "$bin"
+  done
+  if [ "$completions" = true ]; then
+    cat <<FORMULA
+    # Default shells and shell_parameter_format: bash, zsh and fish, with the
+    # shell name appended: \`$name --completions bash|zsh|fish\`.
+    generate_completions_from_executable(bin/"$name", "--completions")
+FORMULA
+  fi
+  if [ "$man" = true ]; then
+    echo "    (man1/\"$name.1\").write Utils.safe_popen_read(bin/\"$name\", \"--man\")"
+  fi
+  cat <<FORMULA
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/$name --version")
+  end
+end
+FORMULA
+}
+
+# Prints a repo's formula template with {VERSION} and a {SHA256_<ARCH>_<OS>}
+# for each target filled in. A placeholder for a target not listed stays, for
+# unfilled_formula_placeholders to find.
+#   render_template <template> <version> <checksums>
+# <checksums> is whitespace-separated `<target>=<sha256>` pairs.
+render_template() {
+  local pair
+  local -a expressions=(-e "s/{VERSION}/$2/g")
+  for pair in $3; do
+    expressions+=(-e "s/{$(placeholder_of "${pair%%=*}")}/${pair#*=}/g")
+  done
+  sed "${expressions[@]}" "$1"
+}

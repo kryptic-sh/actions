@@ -145,6 +145,63 @@ item ships, delete it here rather than marking it done (`CHANGELOG.md` and
   without a second container run. Decide whether to move the push into the
   container or to leave it to the caller's job conditions.
 
+- **`brew-tap` has had no run outside CI.** It was written and statically
+  checked (shellcheck, YAML) only. Everything that depends on the real Homebrew
+  is unverified until the self-tests run: that `brew` is on the `PATH` of
+  `ubuntu-latest` (the action also tries `/home/linuxbrew/.linuxbrew/bin/brew`,
+  from GitHub's runner image documentation, not from a run), that
+  `brew style <file>` accepts a file outside a tap and applies the formula cops
+  to it under `Formula/`, how long its first run takes (it installs Homebrew's
+  own style gems), and that the generated formulas, including the nested
+  `on_macos`/`on_linux` layout and `depends_on :linux`, pass it.
+- **Templates passed to `brew-tap` must pass `brew style`, and none of the
+  repos' does.** Every `pkg/homebrew/<name>.rb.in` puts `url` and `sha256` in
+  `on_arm` and `on_intel`, which `FormulaAudit/ComponentsOrder` refuses (seen in
+  CI on the first run). The templates that stay (gatr, hudr, grft) need
+  rewriting to the `if Hardware::CPU.arm?` layout the generated formula uses
+  (gatr and hudr also pass the default `shells: [:bash, :zsh, :fish]` to
+  `generate_completions_from_executable`, which `brew style` refuses as
+  redundant: drop it; grft passes none); the generated-mode repos (crcbl, gpur,
+  hjkl, hodl, inbx, krypt, lyr, pikr, sqeel, tmxr, hrdr, infr) just drop their
+  template. Not verified: that a top-level `if Hardware::CPU.arm?` beside
+  `depends_on :macos`, and the same inside `on_macos` and `on_linux`, pass
+  `brew style` (`FormulaAudit/OnSystemConditionals` also looks at such
+  conditionals); the CI self-test is the check. The cop was not disabled.
+  buffr's Cask is separate.
+- **`brew-tap` does not run `brew audit`.** Since Homebrew 4 `brew audit` takes
+  a formula name in a tap, not a path. It could run against a throwaway tap
+  (`brew tap-new --no-git`, copy the formula in, `brew audit --formula`), but
+  whether it loads a `depends_on :macos` formula on Linux, and whether the
+  `--strict` and `--online` checks suit a formula whose release exists only at
+  publish time, is not known. Decide after the first CI run shows what the style
+  check misses.
+- **`brew-tap`'s `known_hosts` was copied from the repos' jobs**, which took it
+  from `api.github.com/meta` (`.ssh_keys`); it was not re-fetched. Like
+  `aur-bin`, its ssh path is checked as a command line against a local bare
+  repository (`BREW_TAP_TEST_REMOTE`), not as a connection.
+- **`brew-tap`'s self-test fixtures name `kryptic-sh/actions`** (the formula's
+  URLs come from `GITHUB_REPOSITORY`), so the self-test fails on a fork.
+- **`brew-tap` pushes a downgrade like `aur-bin`.** Re-running an old tag's job
+  replaces the tap's newer formula with the old one; no guard compares versions.
+- **`aur-bin` and `brew-tap` can race another release.** Two repos releasing at
+  once push to the tap's `main` (`brew-tap`) with no fetch, rebase or retry in
+  `ssh_push` (`lib/ssh-push.sh`), so the slower push is rejected as non
+  fast-forward and the job fails; re-running it works. A `git pull --rebase` and
+  one retry in `ssh_push` would fix it; left out because nothing has raced yet
+  and a retry loop in a shared push helper wants its own test.
+- **`brew style`'s `FormulaAudit/Desc` may reject some descriptions** when the
+  repos migrate: krypt's ends with a period, hrdr's starts in lower case, and
+  gatr's template desc is 86 characters. Unverified, nothing has run
+  `brew style` on them; check when each migrates.
+- **`brew-tap` has no generated-mode inputs** for a second `test` assertion
+  (gatr, hudr), a `caveats` block (grft), `depends_on` lines, or a target with
+  one architecture only. None of the surveyed formulas needs `depends_on` beyond
+  `:macos`; the rest is one repo each, so they use `template`.
+- **buffr's Cask is out of scope for `brew-tap`.** It pushes `Casks/buffr.rb`,
+  built from a dmg, and a Cask has none of a formula's structure the checks read
+  (`class`, `on_arm`, `url` followed by `sha256`). It needs its own action or a
+  `cask` mode; decide when buffr migrates.
+
 - **`audit-bad`'s lockfile pins a vulnerable crate on purpose** (smallvec 1.6.0,
   RUSTSEC-2021-0003), so it is committed as `Cargo.lock.fixture`: a `Cargo.lock`
   there would raise Dependabot alerts on this repository. The self-test job and

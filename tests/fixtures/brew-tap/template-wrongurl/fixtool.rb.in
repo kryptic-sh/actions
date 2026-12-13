@@ -1,0 +1,32 @@
+# A formula template for the brew-tap action's tests.
+class Fixtool < Formula
+  desc "Fixture tool for the brew-tap action"
+  homepage "https://github.com/kryptic-sh/actions"
+  version "{VERSION}"
+  license "MIT"
+
+  depends_on :macos
+
+  if Hardware::CPU.arm?
+    url "https://github.com/kryptic-sh/actions/releases/download/v{VERSION}/fixtool-v{VERSION}-x86_64-apple-darwin.tar.gz"
+    sha256 "{SHA256_AARCH64_DARWIN}"
+  else
+    url "https://github.com/kryptic-sh/actions/releases/download/v{VERSION}/fixtool-v{VERSION}-x86_64-apple-darwin.tar.gz"
+    sha256 "{SHA256_X86_64_DARWIN}"
+  end
+
+  def install
+    bin.install "fixtool"
+    bin.install "fixtool-extra"
+  end
+
+  def caveats
+    <<~EOS
+      fixtool is a fixture.
+    EOS
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/fixtool --version")
+  end
+end

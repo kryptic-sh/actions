@@ -42,7 +42,7 @@ jobs:
           persist-credentials: false
       - name: Check every script
         run:
-          shellcheck alpine-apk/*.sh aur-bin/*.sh ci-verdict/*.sh
+          shellcheck alpine-apk/*.sh aur-bin/*.sh brew-tap/*.sh ci-verdict/*.sh
           crates-publish/*.sh github-release/*.sh miri/*.sh rust-setup/*.sh
           lib/*.sh tests/*.sh tests/fixtures/alpine-apk/*.sh
           tests/fixtures/alpine-apk/fixtool
@@ -97,6 +97,19 @@ jobs:
         with:
           persist-credentials: false
       - run: tests/aur-bin.sh
+
+  # Renders the generated formula against tmxr's own template, builds generated
+  # and template formulas for macOS, Linux and both against a brew shim, and
+  # pushes to a local bare repository standing in for the tap.
+  test-brew-tap-script:
+    name: test brew-tap script
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: tests/brew-tap.sh
 
   # The helpers cargo-deny, cargo-audit and machete share, and the version
   # each action pins. The tools themselves run in the self-tests below.
@@ -567,6 +580,283 @@ jobs:
           test "$NOKEY_PUSHED" != true
           test "$NOKEYCONTROL" = success
           test "$STALECONTROL" = success
+
+  # The action as a caller runs it, in dry-run mode, with the Homebrew the
+  # runner has: a generated and a template formula for macOS, a generated and a
+  # template one for all four targets and a generated one for Linux, each
+  # checked by `brew style`, against the fixture release's .sha256 files served
+  # locally.
+  selftest-brew-tap:
+    name: self-test brew-tap (${{ matrix.mode }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [generated, template, all-targets, template-all, linux]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Serve the fixture release's checksums
+        run: |
+          port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+          nohup python3 -m http.server "$port" --bind 127.0.0.1 \
+            --directory tests/fixtures/brew-tap/assets >"$RUNNER_TEMP/server.log" 2>&1 &
+          for _ in $(seq 50); do
+            curl -fsS -o /dev/null "http://127.0.0.1:${port}/" && break
+            sleep 0.1
+          done
+          curl -fsS -o /dev/null "http://127.0.0.1:${port}/"
+          echo "BREW_TAP_TEST_BASE_URL=http://127.0.0.1:${port}" >>"$GITHUB_ENV"
+      - id: generated
+        if: matrix.mode == 'generated'
+        uses: ./brew-tap
+        with:
+          name: fixtool
+          tag: v1.0.0
+          description: Fixture tool for the brew-tap action
+          license: MIT
+          binaries: fixtool fixtool-extra
+          completions: 'true'
+          man: 'true'
+          dry-run: 'true'
+      - id: template
+        if: matrix.mode == 'template'
+        uses: ./brew-tap
+        with:
+          name: fixtool
+          tag: v1.0.0
+          template: tests/fixtures/brew-tap/template/fixtool.rb.in
+          dry-run: 'true'
+      - id: all
+        if: matrix.mode == 'all-targets'
+        uses: ./brew-tap
+        with:
+          name: fixtool
+          tag: v1.0.0
+          description: Fixture tool for the brew-tap action
+          license: MIT Apache-2.0
+          binaries: fixtool fixtool-extra
+          targets: >-
+            aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-gnu
+            x86_64-unknown-linux-gnu
+          dry-run: 'true'
+      - id: templateall
+        if: matrix.mode == 'template-all'
+        uses: ./brew-tap
+        with:
+          name: fixtool
+          tag: v1.0.0
+          template: tests/fixtures/brew-tap/template-all/fixtool.rb.in
+          targets: >-
+            aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-gnu
+            x86_64-unknown-linux-gnu
+          dry-run: 'true'
+      - id: linux
+        if: matrix.mode == 'linux'
+        uses: ./brew-tap
+        with:
+          name: fixtool
+          tag: v1.0.0
+          description: Fixture tool for the brew-tap action
+          license: MIT
+          binaries: fixtool fixtool-extra
+          targets: aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu
+          dry-run: 'true'
+      - name: Check what was rendered
+        env:
+          # The template for all four targets is verified as the generated one.
+          VERIFY:
+            ${{ matrix.mode == 'template-all' && 'all-targets' || matrix.mode }}
+          DIRECTORY:
+            ${{ steps.generated.outputs.directory ||
+            steps.template.outputs.directory || steps.all.outputs.directory ||
+            steps.templateall.outputs.directory || steps.linux.outputs.directory
+            }}
+          NAME:
+            ${{ steps.generated.outputs.name || steps.template.outputs.name ||
+            steps.all.outputs.name || steps.templateall.outputs.name ||
+            steps.linux.outputs.name }}
+          VERSION:
+            ${{ steps.generated.outputs.version ||
+            steps.template.outputs.version || steps.all.outputs.version ||
+            steps.templateall.outputs.version || steps.linux.outputs.version }}
+          PUSHED:
+            ${{ steps.generated.outputs.pushed || steps.template.outputs.pushed
+            || steps.all.outputs.pushed || steps.templateall.outputs.pushed ||
+            steps.linux.outputs.pushed }}
+        run: |
+          test "$NAME" = fixtool
+          test "$VERSION" = 1.0.0
+          test "$PUSHED" = false
+          tests/brew-tap-verify.sh "$VERIFY" "$DIRECTORY"
+
+  selftest-brew-tap-refusals:
+    name: self-test brew-tap refusals
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Serve the fixture release's checksums
+        run: |
+          port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+          nohup python3 -m http.server "$port" --bind 127.0.0.1 \
+            --directory tests/fixtures/brew-tap/assets >"$RUNNER_TEMP/server.log" 2>&1 &
+          for _ in $(seq 50); do
+            curl -fsS -o /dev/null "http://127.0.0.1:${port}/" && break
+            sleep 0.1
+          done
+          curl -fsS -o /dev/null "http://127.0.0.1:${port}/"
+          echo "BREW_TAP_TEST_BASE_URL=http://127.0.0.1:${port}" >>"$GITHUB_ENV"
+      # The reasons are asserted by tests/brew-tap.sh; here only that each is
+      # refused through the action as a caller runs it.
+      - id: notag
+        continue-on-error: true
+        uses: ./brew-tap
+        with:
+          name: fixtool
+          tag: '1.0.0'
+          description: fixture
+          license: MIT
+          ssh-key: unused
+      - id: nochecksum
+        continue-on-error: true
+        uses: ./brew-tap
+        with:
+          name: fixtool
+          tag: v9.9.9
+          description: Fixture tool for the brew-tap action
+          license: MIT
+          dry-run: 'true'
+      - id: emptychecksum
+        continue-on-error: true
+        uses: ./brew-tap
+        with:
+          name: fixtool
+          tag: v2.0.0
+          description: Fixture tool for the brew-tap action
+          license: MIT
+          dry-run: 'true'
+      - id: badtemplate
+        continue-on-error: true
+        uses: ./brew-tap
+        with:
+          name: fixtool
+          tag: v1.0.0
+          template: tests/fixtures/brew-tap/template-bad/fixtool.rb.in
+          dry-run: 'true'
+      - id: staletemplate
+        continue-on-error: true
+        uses: ./brew-tap
+        with:
+          name: fixtool
+          tag: v1.0.0
+          template: tests/fixtures/brew-tap/template-stale/fixtool.rb.in
+          dry-run: 'true'
+      - id: wrongurltemplate
+        continue-on-error: true
+        uses: ./brew-tap
+        with:
+          name: fixtool
+          tag: v1.0.0
+          template: tests/fixtures/brew-tap/template-wrongurl/fixtool.rb.in
+          dry-run: 'true'
+      # Each url with its own checksum, but in the other CPU's branch.
+      - id: swappedtemplate
+        continue-on-error: true
+        uses: ./brew-tap
+        with:
+          name: fixtool
+          tag: v1.0.0
+          template: tests/fixtures/brew-tap/template-swapped/fixtool.rb.in
+          dry-run: 'true'
+      # A formula that is consistent with the release but that `brew style`
+      # rejects (a single-quoted string): the real brew has to refuse it.
+      - id: styletemplate
+        continue-on-error: true
+        uses: ./brew-tap
+        with:
+          name: fixtool
+          tag: v1.0.0
+          template: tests/fixtures/brew-tap/template-style/fixtool.rb.in
+          dry-run: 'true'
+      # A real run with no key renders, then refuses to push: the empty key is
+      # what keeps this step from reaching the tap.
+      - id: nokey
+        continue-on-error: true
+        uses: ./brew-tap
+        with:
+          name: fixtool
+          tag: v1.0.0
+          description: Fixture tool for the brew-tap action
+          license: MIT
+          ssh-key: ''
+      # A real run with a key-shaped value, while the job's checksums come from
+      # the local server: the push refuses before it reaches the tap.
+      - id: testhookpush
+        continue-on-error: true
+        uses: ./brew-tap
+        with:
+          name: fixtool
+          tag: v1.0.0
+          description: Fixture tool for the brew-tap action
+          license: MIT
+          ssh-key: '-----BEGIN OPENSSH PRIVATE KEY----- not a key'
+      # Controls: the same inputs as the refusals that fail late, with what
+      # makes them fail taken away. A network failure or a brew that cannot run
+      # fails these too, so the refusals above cannot pass for that reason
+      # alone.
+      - id: nokeycontrol
+        continue-on-error: true
+        uses: ./brew-tap
+        with:
+          name: fixtool
+          tag: v1.0.0
+          description: Fixture tool for the brew-tap action
+          license: MIT
+          dry-run: 'true'
+      - id: stylecontrol
+        continue-on-error: true
+        uses: ./brew-tap
+        with:
+          name: fixtool
+          tag: v1.0.0
+          template: tests/fixtures/brew-tap/template/fixtool.rb.in
+          dry-run: 'true'
+      - name: Check each was refused
+        env:
+          NOTAG: ${{ steps.notag.outcome }}
+          NOCHECKSUM: ${{ steps.nochecksum.outcome }}
+          EMPTYCHECKSUM: ${{ steps.emptychecksum.outcome }}
+          BADTEMPLATE: ${{ steps.badtemplate.outcome }}
+          STALETEMPLATE: ${{ steps.staletemplate.outcome }}
+          WRONGURLTEMPLATE: ${{ steps.wrongurltemplate.outcome }}
+          SWAPPEDTEMPLATE: ${{ steps.swappedtemplate.outcome }}
+          STYLETEMPLATE: ${{ steps.styletemplate.outcome }}
+          NOKEY: ${{ steps.nokey.outcome }}
+          NOKEY_PUSHED: ${{ steps.nokey.outputs.pushed }}
+          TESTHOOKPUSH: ${{ steps.testhookpush.outcome }}
+          TESTHOOKPUSH_PUSHED: ${{ steps.testhookpush.outputs.pushed }}
+          NOKEYCONTROL: ${{ steps.nokeycontrol.outcome }}
+          STYLECONTROL: ${{ steps.stylecontrol.outcome }}
+        run: |
+          test "$NOTAG" = failure
+          test "$NOCHECKSUM" = failure
+          test "$EMPTYCHECKSUM" = failure
+          test "$BADTEMPLATE" = failure
+          test "$STALETEMPLATE" = failure
+          test "$WRONGURLTEMPLATE" = failure
+          test "$SWAPPEDTEMPLATE" = failure
+          test "$STYLETEMPLATE" = failure
+          test "$NOKEY" = failure
+          test "$NOKEY_PUSHED" != true
+          test "$TESTHOOKPUSH" = failure
+          test "$TESTHOOKPUSH_PUSHED" != true
+          test "$NOKEYCONTROL" = success
+          test "$STYLECONTROL" = success
 
   # The pinned cargo-deny installed as a caller gets it: passing on a clean
   # fixture, failing on a licence its deny.toml does not allow, and refusing a
@@ -1084,6 +1374,7 @@ jobs:
       - test-github-release-script
       - test-alpine-apk-script
       - test-aur-bin-script
+      - test-brew-tap-script
       - test-check-actions-script
       - test-rust-actions-script
       - test-miri-script
@@ -1094,6 +1385,8 @@ jobs:
       - selftest-alpine-apk-refusals
       - selftest-aur-bin
       - selftest-aur-bin-refusals
+      - selftest-brew-tap
+      - selftest-brew-tap-refusals
       - selftest-cargo-deny
       - selftest-cargo-audit
       - selftest-machete
