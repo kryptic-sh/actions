@@ -8,7 +8,8 @@
 #   INPUT_WORKING_DIRECTORY  directory holding the workspace (default ".")
 #
 # Test hooks, not part of the interface: CRATES_PUBLISH_TEST_INDEX_URL and
-# CRATES_PUBLISH_TEST_API_URL point the crates.io queries at a local server.
+# CRATES_PUBLISH_TEST_API_URL, and CRATES_PUBLISH_TEST_DOWNLOAD_URL for the
+# .crate files, point the crates.io queries at a local server.
 # Only http://127.0.0.1 and http://localhost are honoured.
 #
 # Needs Linux: GNU date, bash 4 and cargo 1.90 or later (several -p to package
@@ -41,7 +42,8 @@ test_url() {
 }
 INDEX_URL=$(test_url CRATES_PUBLISH_TEST_INDEX_URL https://index.crates.io)
 API_URL=$(test_url CRATES_PUBLISH_TEST_API_URL https://crates.io/api/v1/crates)
-readonly INDEX_URL API_URL
+DOWNLOAD_URL=$(test_url CRATES_PUBLISH_TEST_DOWNLOAD_URL https://static.crates.io/crates)
+readonly INDEX_URL API_URL DOWNLOAD_URL
 # Publish attempts per crate while crates.io rate limits us.
 readonly MAX_ATTEMPTS=6
 # Wait when a 429 carries no parsable timestamp: the "updates to existing
@@ -189,6 +191,59 @@ published_cksum() {
   esac
 }
 
+# Downloads crate@version from crates.io, checks it against the index checksum
+# $4, and prints the differences from the local .crate $3 on one line, joined
+# with "; ": files whose contents differ, files only in one of them and files
+# whose mode differs (diff alone ignores modes). The two files cargo regenerates
+# per commit (.cargo_vcs_info.json, Cargo.lock; the crate root's only) are left
+# out. Prints nothing when the crates are the same. Fails, printing nothing,
+# when any step of the comparison fails: the download, the checksum, an unpack,
+# or diff itself. Callers assign the output first.
+differing_files() {
+  local crate="$1" version="$2" local_crate="$3" remote="$4"
+  local name="${crate}-${version}" dir="$workdir/compare_$1"
+  local published="$dir/published/$name" local_tree="$dir/local/$name"
+  local file mode path status=0
+  mkdir -p "$dir/published" "$dir/local" || return 1
+  curl -fsSL --retry 3 -A "$USER_AGENT" -o "$dir/published.crate" \
+    "${DOWNLOAD_URL}/${crate}/${name}.crate" || return 1
+  if [ "$(sha256sum "$dir/published.crate" | cut -d' ' -f1)" != "$remote" ]; then
+    echo "::error::the ${crate}@${version} downloaded from crates.io does not match the index checksum ${remote}" >&2
+    return 1
+  fi
+  # -p keeps the modes the archives carry, whatever the umask.
+  tar -xzpf "$dir/published.crate" -C "$dir/published" || return 1
+  tar -xzpf "$local_crate" -C "$dir/local" || return 1
+  [ -d "$published" ] && [ -d "$local_tree" ] || return 1
+  for file in .cargo_vcs_info.json Cargo.lock; do
+    rm -f -- "$published/$file" "$local_tree/$file" || return 1
+  done
+  # diff exits 0 for the same and 1 for a difference; anything else, or a
+  # status that disagrees with what it printed, is trouble, not an answer.
+  diff -rq "$published" "$local_tree" >"$dir/diff.txt" || status=$?
+  case "$status:$([ -s "$dir/diff.txt" ] && echo some || echo none)" in
+    0:none | 1:some) ;;
+    *) return 1 ;;
+  esac
+  # "Files <p>/a and <l>/a differ" becomes "a"; "Only in <p>/d: f" becomes
+  # "d/f (only in published)".
+  sed -E \
+    -e "s#^Files ${published}/(.*) and ${local_tree}/.* differ\$#\\1#" \
+    -e "s#^Only in ${published}/?(.*): (.*)\$#\\1/\\2 (only in published)#" \
+    -e "s#^Only in ${local_tree}/?(.*): (.*)\$#\\1/\\2 (only in local)#" \
+    -e 's#^/##' "$dir/diff.txt" >"$dir/report.txt" || return 1
+  # Modes of the files both have.
+  (cd "$published" && find . -type f -printf '%m %P\n') >"$dir/modes.txt" || return 1
+  while IFS=' ' read -r mode path; do
+    [ -f "$local_tree/$path" ] || continue
+    if [ "$(stat -c %a "$local_tree/$path")" != "$mode" ]; then
+      echo "${path} (mode ${mode} published, $(stat -c %a "$local_tree/$path") here)" >>"$dir/report.txt"
+    fi
+  done <"$dir/modes.txt"
+  paste -sd ';' "$dir/report.txt" | sed 's/;/; /g' || return 1
+  rm -rf -- "$dir"
+}
+
 # Success when the crates.io API lists crate@version. The API and the index can
 # disagree while the index lags.
 api_has_version() {
@@ -263,26 +318,92 @@ if [ "$yanked_found" -ne 0 ]; then
   exit 1
 fi
 
-# A dry run only rehearses what a real run would upload. A version already on
-# crates.io has nothing to rehearse: cargo writes the commit sha into
-# .cargo_vcs_info.json, so any later commit packages a different .crate for it,
-# and its checksum could never match. Say so and leave it out. The crates left
-# in are packaged and verified as a real publish would, and a dependent of a
-# skipped crate resolves it from crates.io, as cargo does.
+# The packages the checksums below are taken from, in both modes: a dry run
+# compares a published version against this tree just as a real run does.
+# --no-verify: the build is the caller's CI, and `cargo publish` verifies again.
+package_args=()
+for crate in "${order[@]}"; do
+  package_args+=(-p "$crate")
+done
+cargo package --locked --no-verify "${package_args[@]}"
+
+target_dir=$(jq -r .target_directory "$workdir/metadata.json")
+
+# A version already on crates.io is skipped, which is right for a re-run of the
+# same tag and wrong when that upload is some other code (a version published
+# earlier from another tree): the release would publish the other crates
+# against it, permanently. So every crate already published at its version is
+# checked against this tree. A checksum match is enough. A mismatch is not
+# proof: cargo packs the commit sha (.cargo_vcs_info.json) and the workspace
+# Cargo.lock into every .crate, so a crate whose version was not bumped never
+# matches when packaged from a later commit. Then the published .crate is
+# downloaded and compared file by file (contents and modes) with those two left
+# out: only they differing means the crate is unchanged (skip), anything else
+# means the sources changed without a version bump. Cargo.toml is compared as
+# packaged, never normalised: a difference there, even one only another cargo
+# version causes, counts as a change rather than risk skipping changed code.
+#
+# Versions are bumped only when a release is cut, so between cuts a published
+# crate's sources normally differ. A changed crate fails a real run, and a dry
+# run too when some crate in the set is not on crates.io yet (the commit is a
+# release candidate). When every crate is already published the dry run only
+# warns, or every push to the default branch would fail. A comparison that
+# cannot be made fails in every case.
+release_candidate=false
+for crate in "${order[@]}"; do
+  [ -n "${remote_sum[$crate]:-}" ] || release_candidate=true
+done
+verified=" "
+mismatch=0
+for crate in "${order[@]}"; do
+  version=${version_of[$crate]}
+  remote=${remote_sum[$crate]:-}
+  [ -n "$remote" ] || continue
+  local_crate="${target_dir}/package/${crate}-${version}.crate"
+  local_sum=$(sha256sum "$local_crate" | cut -d' ' -f1)
+  if [ "$remote" = "$local_sum" ]; then
+    echo "${crate}@${version} is on crates.io and matches this tree"
+    verified="${verified}${crate} "
+    continue
+  fi
+  if ! differing=$(differing_files "$crate" "$version" "$local_crate" "$remote"); then
+    echo "::error::${crate}@${version} is already on crates.io with checksum ${remote}, but this tree packages ${local_sum}, and the published crate could not be compared with it. Publishing the rest against it would be permanent."
+    mismatch=1
+  elif [ -z "$differing" ]; then
+    echo "::notice::${crate}@${version} is on crates.io and differs only in .cargo_vcs_info.json and Cargo.lock (packed from another commit): unchanged, version not bumped"
+    verified="${verified}${crate} "
+  else
+    detail="${crate}@${version} is already on crates.io, but this tree's sources differ from that upload (version not bumped?): ${differing}."
+    if [[ "; ${differing}; " == *"; Cargo.toml; "* ]]; then
+      detail="${detail} Cargo.toml can also differ when packaged by another cargo version."
+    fi
+    if [ "$dry_run" = true ] && [ "$release_candidate" = false ]; then
+      echo "::warning::${detail} Every crate is published, so this dry run passes; a release must bump it."
+    else
+      echo "::error::${detail} Cut a new version instead."
+      mismatch=1
+    fi
+  fi
+done
+if [ "$mismatch" -ne 0 ]; then
+  exit 1
+fi
+
+# A dry run rehearses what a real run would upload: the crates not yet on
+# crates.io. A published one was just compared and has nothing to upload. A
+# dependent of it resolves it from crates.io, as cargo does.
 if [ "$dry_run" = true ]; then
   rehearse_args=()
   rehearsed=()
   for crate in "${order[@]}"; do
     if [ -n "${remote_sum[$crate]:-}" ]; then
-      echo "::notice::${crate} ${version_of[$crate]} is already on crates.io; a dry run cannot rehearse it, a real run would skip it only if the checksum matches"
+      echo "::notice::${crate} ${version_of[$crate]} is already on crates.io; nothing to rehearse"
     else
       rehearse_args+=(-p "$crate")
       rehearsed+=("$crate")
     fi
   done
   if [ "${#rehearse_args[@]}" -gt 0 ]; then
-    # --no-verify: the build is the caller's CI, and `cargo publish` verifies.
-    cargo package --locked --no-verify "${rehearse_args[@]}"
     # Builds and verifies each package as a real publish would, uploading
     # nothing.
     cargo publish --dry-run --locked "${rehearse_args[@]}"
@@ -290,41 +411,6 @@ if [ "$dry_run" = true ]; then
   fi
   echo "Dry run: nothing published."
   exit 0
-fi
-
-package_args=()
-for crate in "${order[@]}"; do
-  package_args+=(-p "$crate")
-done
-
-# The packages the checksums below are taken from. --no-verify: the build is
-# the caller's CI, and `cargo publish` verifies again.
-cargo package --locked --no-verify "${package_args[@]}"
-
-target_dir=$(jq -r .target_directory "$workdir/metadata.json")
-
-# A version already on crates.io is skipped below, which is right for a re-run
-# of the same tag and wrong when that upload is some other code (a version
-# published earlier from another tree): the release would publish the other
-# crates against it, permanently. So every crate already published at its
-# version must have the checksum of the .crate this tree packages.
-verified=" "
-mismatch=0
-for crate in "${order[@]}"; do
-  version=${version_of[$crate]}
-  remote=${remote_sum[$crate]:-}
-  [ -n "$remote" ] || continue
-  local_sum=$(sha256sum "${target_dir}/package/${crate}-${version}.crate" | cut -d' ' -f1)
-  if [ "$remote" != "$local_sum" ]; then
-    echo "::error::${crate}@${version} is already on crates.io with checksum ${remote}, but this tree packages ${local_sum}: that upload is other code, and publishing the rest against it would be permanent. Cut a new version instead."
-    mismatch=1
-  else
-    echo "${crate}@${version} is on crates.io and matches this tree"
-    verified="${verified}${crate} "
-  fi
-done
-if [ "$mismatch" -ne 0 ]; then
-  exit 1
 fi
 
 # --- Publish ----------------------------------------------------------------

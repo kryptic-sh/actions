@@ -11,9 +11,11 @@ inputs:
     default: ''
   dry-run:
     description: >-
-      Rehearse: package and verify every crate not yet on crates.io, reading
-      crates.io read-only, and publish nothing. A version already published is
-      left out with a notice.
+      Rehearse and publish nothing, reading crates.io read-only. Every crate is
+      packaged and each version already on crates.io is compared with this tree;
+      only the crates not yet published are verified (cargo publish
+      --dry-run). A changed published crate fails the run when some crate is
+      unpublished, and only warns when every crate is published.
     required: false
     default: 'false'
   crates:

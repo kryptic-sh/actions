@@ -21,20 +21,6 @@ item ships, delete it here rather than marking it done (`CHANGELOG.md` and
   `toolchain`, `verdict.sh` accepting concatenated JSON, a README note on
   `needs` size, stale counts). Resume with a fresh coder and reviewer from the
   branch; the full gate and a review round are owed before it lands.
-- **`crates-publish` fails a real run on any unbumped crate.** cargo packs the
-  commit sha (`.cargo_vcs_info.json`) and the workspace `Cargo.lock` into every
-  `.crate`, so a version already on crates.io never matches a later commit's
-  checksum and the publish stops at that crate, after the GitHub release is
-  public. Reproduced for sqeel-config 0.4.0 at sqeel v0.7.1. The dry run skips
-  published versions, so `rehearse-release` cannot catch it. Fix: on a mismatch,
-  download the published `.crate`, unpack both and compare with those two files
-  excluded; skip with a notice when only they differ, fail otherwise (a changed
-  crate whose version was not bumped), and do the same comparison in a dry run.
-  Ship as a new tag; it blocks sqeel's migration. Repos whose crates all share
-  one bumped version (hjkl, rngr, heapr) are not affected on a normal cut.
-- **README: libraries that do not track `Cargo.lock`** need a
-  `cargo generate-lockfile` step before `cargo-audit` (found by infr in rngr and
-  heapr). Document it, or add an opt-in input.
 - **Migration wave 0 (plan 06):** hjkl is migrated (6fce91f) but its
   `rehearse-release` does not dry-run `alpine-apk` yet, unlike hodl and inbx;
   add the stub-tarball dry run, prerelease guard and workflow-level `APK_*` env

@@ -41,6 +41,7 @@ for _ in $(seq 50); do
 done
 export CRATES_PUBLISH_TEST_INDEX_URL="http://127.0.0.1:${port}/index"
 export CRATES_PUBLISH_TEST_API_URL="http://127.0.0.1:${port}/api"
+export CRATES_PUBLISH_TEST_DOWNLOAD_URL="http://127.0.0.1:${port}/dl"
 
 # Shims. A real `cargo publish` (not --dry-run) is recorded in publish-calls.
 # It fails with a 429 once per crate, then "publishes" by writing the crate into
@@ -77,7 +78,17 @@ cat >"$scratch/shims/sleep" <<SHIM
 #!/usr/bin/env bash
 echo "\$1" >>"$scratch/sleeps"
 SHIM
-chmod +x "$scratch/shims/cargo" "$scratch/shims/sleep"
+# SHIM_DIFF=trouble makes diff exit 2, SHIM_DIFF=silent makes it exit 1 without
+# a word: the comparison machinery failing rather than finding a difference.
+cat >"$scratch/shims/diff" <<SHIM
+#!/usr/bin/env bash
+case "\${SHIM_DIFF:-}" in
+  trouble) exit 2 ;;
+  silent) exit 1 ;;
+esac
+exec "$(command -v diff)" "\$@"
+SHIM
+chmod +x "$scratch/shims/cargo" "$scratch/shims/sleep" "$scratch/shims/diff"
 export PATH="$scratch/shims:$PATH"
 
 fail() {
@@ -119,9 +130,42 @@ packaged_sum() {
     jq -r .target_directory)/package/${1}-0.1.0.crate" | cut -d' ' -f1
 }
 
+# publish_variant <crate> <unchanged|source|manifest|orig|extra|missing|mode>:
+# "publishes" the crate the last run packaged, as crates.io would hold it from
+# another commit: with a commit sha in .cargo_vcs_info.json and another
+# Cargo.lock. "source" also edits src/lib.rs, "manifest" Cargo.toml, "extra"
+# adds src/extra.rs, "missing" removes src/lib.rs and "mode" makes src/lib.rs
+# executable. The file is served for download and the index lists its checksum.
+publish_variant() {
+  local crate="$1" variant="$2" dir="$scratch/variant"
+  local name="${crate}-0.1.0" built
+  built="$("$real_cargo" metadata --no-deps --format-version 1 --manifest-path "$ws/Cargo.toml" |
+    jq -r .target_directory)/package/${name}.crate"
+  rm -rf "$dir"
+  mkdir -p "$dir" "$www/dl/$crate"
+  tar -xzpf "$built" -C "$dir"
+  echo '{"git":{"sha1":"0123456789abcdef"}}' >"$dir/$name/.cargo_vcs_info.json"
+  echo '# another commit' >>"$dir/$name/Cargo.lock"
+  case "$variant" in
+    source) echo '// changed without a bump' >>"$dir/$name/src/lib.rs" ;;
+    manifest) echo '# changed' >>"$dir/$name/Cargo.toml" ;;
+    orig) echo '# changed' >>"$dir/$name/Cargo.toml.orig" ;;
+    extra) echo '// added' >"$dir/$name/src/extra.rs" ;;
+    missing) rm "$dir/$name/src/lib.rs" ;;
+    mode) chmod 755 "$dir/$name/src/lib.rs" ;;
+  esac
+  tar -czf "$www/dl/$crate/$name.crate" -C "$dir" "$name"
+  index_entry "$crate" "$(sha256sum "$www/dl/$crate/$name.crate" | cut -d' ' -f1)"
+}
+
+unpublish() {
+  rm -f "$www/index/${1:0:2}/${1:2:2}/$1"
+  rm -rf "${www:?}/dl/$1"
+}
+
 reset_shims() {
   rm -f "$scratch/publish-calls" "$scratch/sleeps" "$scratch/limited-$core" "$scratch/limited-$app"
-  rm -rf "$www/index"
+  rm -rf "$www/index" "$www/dl"
 }
 
 # 1. Dependency order, with the dev-dependency cycle and the publish = false
@@ -148,37 +192,116 @@ expect_fail "unpublishable crate" "'$private', which is not a publishable worksp
 expect_fail "duplicate crate" "lists '$core' twice" \
   INPUT_DRY_RUN=true "INPUT_CRATES=$core $core $app"
 
-# 4. A version already on crates.io with another checksum: a real run fails,
-#    a dry run has nothing to rehearse for it (the next commit packages another
-#    .crate for the same version) and passes with a notice.
+# 4. A version already on crates.io with another checksum is compared with the
+#    published .crate, in a real run and a dry run alike.
+# 4a. The published .crate cannot be fetched: nothing to compare, so fail.
 index_entry "$core" deadbeef
-expect_fail "checksum mismatch" "already on crates.io with checksum deadbeef" \
+expect_fail "checksum mismatch, no download" "could not be compared" \
   INPUT_DRY_RUN=false INPUT_TOKEN=fake
-rm "$www/index/${core:0:2}/${core:2:2}/$core"
-index_entry "$app" deadbeef
-expect_fail "checksum mismatch of a dependent" "already on crates.io with checksum deadbeef" \
-  INPUT_DRY_RUN=false INPUT_TOKEN=fake
-run_script INPUT_DRY_RUN=true || fail "dry run with a published version"
-grep -qF "::notice::${app} 0.1.0 is already on crates.io; a dry run cannot rehearse it, a real run would skip it only if the checksum matches" "$out" ||
-  fail "dry run did not say the published version was left out"
-[ "$(output_of order)" = "$core $app" ] || fail "order is '$(output_of order)' with a published crate"
-# The crate still to publish is rehearsed; the published one is not.
-grep -qF "Uploading ${core} v0.1.0" "$out" || fail "dry run did not rehearse ${core}"
-grep -qF "Uploading ${app} " "$out" && fail "dry run rehearsed the published ${app}" || true
-[ "$(output_of rehearsed)" = "$core" ] || fail "rehearsed is '$(output_of rehearsed)', want '$core'"
-echo "ok: dry run leaves a published version out"
+expect_fail "checksum mismatch, no download, dry run" "could not be compared" \
+  INPUT_DRY_RUN=true
+unpublish "$core"
 
-# 4b. Every crate published with other checksums: the dry run succeeds with
-#     nothing rehearsed, and still lists them in order.
-index_entry "$core" deadbeef
+# 4b. Same code as the published crate, other commit (.cargo_vcs_info.json and
+#     Cargo.lock differ), version not bumped: skipped with a notice. A dry run
+#     rehearses only the crate still to publish.
+# The dependent is the published one: the stand-in crates.io cannot serve the
+# fixture's core to a dry-run dependent resolving it.
+publish_variant "$app" unchanged
+run_script INPUT_DRY_RUN=true || fail "dry run with an unchanged published crate"
+grep -qF "::notice::${app}@0.1.0 is on crates.io and differs only in .cargo_vcs_info.json and Cargo.lock" "$out" ||
+  fail "dry run did not say the published crate is unchanged"
+[ "$(output_of order)" = "$core $app" ] || fail "order is '$(output_of order)' with a published crate"
+grep -qF "Uploading ${app} v0.1.0" "$out" && fail "dry run rehearsed the published ${app}" || true
+grep -qF "Uploading ${core} v0.1.0" "$out" || fail "dry run did not rehearse ${core}"
+[ "$(output_of rehearsed)" = "$core" ] || fail "rehearsed is '$(output_of rehearsed)', want '$core'"
+echo "ok: dry run skips an unchanged published crate"
+unpublish "$app"
+publish_variant "$core" unchanged
+rm -f "$scratch/publish-calls" "$scratch/sleeps" "$scratch/limited-$core" "$scratch/limited-$app"
+run_script INPUT_DRY_RUN=false INPUT_TOKEN=fake || fail "real run with an unchanged published crate"
+grep -qF "::notice::${core}@0.1.0 is on crates.io and differs only in .cargo_vcs_info.json and Cargo.lock" "$out" ||
+  fail "real run did not say the published crate is unchanged"
+grep -qF "::notice::${core}@0.1.0 already on crates.io and verified, skipping" "$out" || fail "real run did not skip ${core}"
+[ "$(output_of published)" = "$app" ] || fail "published is '$(output_of published)', want '$app'"
+grep -qxF "$core" "$scratch/publish-calls" && fail "real run published the unchanged ${core}" || true
+echo "ok: real run skips an unchanged published crate"
+unpublish "$app"
+
+# 4c. Sources changed, version not bumped, and a crate not yet on crates.io
+#     (a release candidate): both modes fail, naming the files.
+msg_for() { # <crate> <files>
+  echo "::error::${1}@0.1.0 is already on crates.io, but this tree's sources differ from that upload (version not bumped?): ${2}."
+}
+check_changed() { # <variant> <files>
+  publish_variant "$core" "$1"
+  rm -f "$scratch/publish-calls"
+  expect_fail "changed ${1}, dry run" "$(msg_for "$core" "$2")" INPUT_DRY_RUN=true
+  expect_fail "changed ${1}, real run" "$(msg_for "$core" "$2")" INPUT_DRY_RUN=false INPUT_TOKEN=fake
+  [ ! -e "$scratch/publish-calls" ] || fail "a changed ${1} was published against"
+}
+check_changed source "src/lib.rs"
+check_changed manifest "Cargo.toml"
+grep -qF "Cargo.toml can also differ when packaged by another cargo version" "$out" ||
+  fail "a Cargo.toml difference did not carry the cargo version note"
+check_changed orig "Cargo.toml.orig"
+grep -qF "Cargo.toml can also differ" "$out" && fail "a Cargo.toml.orig difference carried the Cargo.toml note" || true
+check_changed extra "src/extra.rs (only in published)"
+check_changed missing "src/lib.rs (only in local)"
+check_changed mode "src/lib.rs (mode 755 published, 644 here)"
+unpublish "$core"
+publish_variant "$app" source
+expect_fail "changed dependent, real run" "::error::${app}@0.1.0 is already on crates.io, but this tree's sources differ" \
+  INPUT_DRY_RUN=false INPUT_TOKEN=fake
+unpublish "$app"
+
+# 4c2. The comparison itself failing is never "unchanged": a download that is
+#      not the indexed checksum, a corrupt archive and a diff that breaks all
+#      fail, in both modes.
+publish_variant "$core" unchanged
+index_entry "$core" "$(printf 'not the crate' | sha256sum | cut -d' ' -f1)"
+expect_fail "download does not match the index" "does not match the index checksum" INPUT_DRY_RUN=true
+expect_fail "download does not match the index, real run" "does not match the index checksum" \
+  INPUT_DRY_RUN=false INPUT_TOKEN=fake
+echo 'not a gzip' >"$www/dl/$core/${core}-0.1.0.crate"
+index_entry "$core" "$(sha256sum "$www/dl/$core/${core}-0.1.0.crate" | cut -d' ' -f1)"
+expect_fail "corrupt download" "could not be compared" INPUT_DRY_RUN=true
+expect_fail "corrupt download, real run" "could not be compared" INPUT_DRY_RUN=false INPUT_TOKEN=fake
+publish_variant "$core" unchanged
+for mode in trouble silent; do
+  expect_fail "diff ${mode}" "could not be compared" INPUT_DRY_RUN=true SHIM_DIFF=$mode
+  expect_fail "diff ${mode}, real run" "could not be compared" INPUT_DRY_RUN=false INPUT_TOKEN=fake SHIM_DIFF=$mode
+done
+unpublish "$core"
+
+# 4c3. Between cuts: every crate is published, so the dry run only warns about
+#      a changed one, naming it and the file, and passes. A real run still fails.
+publish_variant "$core" source
+publish_variant "$app" unchanged
+run_script INPUT_DRY_RUN=true || fail "dry run with every crate published and one changed"
+grep -qF "::warning::${core}@0.1.0 is already on crates.io, but this tree's sources differ from that upload (version not bumped?): src/lib.rs." "$out" ||
+  fail "dry run did not warn about the changed ${core}"
+grep -qF "::error::" "$out" && fail "dry run between cuts reported an error" || true
+[ -z "$(output_of rehearsed)" ] || fail "rehearsed is '$(output_of rehearsed)' between cuts"
+expect_fail "changed crate between cuts, real run" "$(msg_for "$core" "src/lib.rs")" \
+  INPUT_DRY_RUN=false INPUT_TOKEN=fake
+unpublish "$core"
+unpublish "$app"
+
+# 4d. Every crate published and unchanged: the dry run succeeds with nothing
+#     rehearsed, and still lists them in order.
+publish_variant "$core" unchanged
+publish_variant "$app" unchanged
 run_script INPUT_DRY_RUN=true || fail "dry run with every crate published"
 [ "$(output_of order)" = "$core $app" ] || fail "order is '$(output_of order)' with every crate published"
 grep -qF "Dry run: nothing published." "$out" || fail "dry run with every crate published did not finish"
 [ -z "$(output_of rehearsed)" ] || fail "rehearsed is '$(output_of rehearsed)' with every crate published"
 echo "ok: dry run with everything published"
+unpublish "$core"
+unpublish "$app"
+rm -f "$scratch/publish-calls" "$scratch/sleeps" "$scratch/limited-$core" "$scratch/limited-$app"
 
 # 5. A real run needs a token.
-rm "$www/index/${core:0:2}/${core:2:2}/$core" "$www/index/${app:0:2}/${app:2:2}/$app"
 expect_fail "missing token" "token is required" INPUT_DRY_RUN=false
 
 # 6. A real run: the 429 is waited out for the server's timestamp (about 120s

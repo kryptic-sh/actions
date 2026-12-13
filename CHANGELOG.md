@@ -8,6 +8,28 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Fixed
+
+- `crates-publish`: a crate whose version was not bumped no longer stops a real
+  run. cargo packs the commit sha (`.cargo_vcs_info.json`) and the workspace
+  `Cargo.lock` into every `.crate`, so such a crate never matched the published
+  checksum from a later commit. On a mismatch the published `.crate` is now
+  downloaded from `static.crates.io`, checked against the index checksum, and
+  compared file by file, modes included, with those two files left out: only
+  they differing skips the crate with a `::notice::`, any other difference (a
+  changed source, file or mode) fails naming the crate and the files. A
+  comparison that cannot be completed (failed download, unpack or `diff`) fails.
+  `Cargo.toml` is compared as packaged, so a difference there fails even when
+  only another cargo version caused it; the error says so.
+- `crates-publish` dry run: it now packages every crate and compares each
+  version already on crates.io the same way, instead of leaving it out
+  unexamined. When some crate is not on crates.io yet (a release candidate), a
+  changed-but-unbumped published crate fails the dry run, so `rehearse-release`
+  catches it before the release. When every crate is published (between cuts, as
+  versions are bumped only at a release), it only warns, naming the crate and
+  files, and passes. Unchanged published crates are still not rehearsed and not
+  listed in `rehearsed`.
+
 ## [0.3.0] - 2026-12-13
 
 ### Added

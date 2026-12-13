@@ -40,24 +40,49 @@ Built from the publish loop the org's repos grew. It:
   depend on each other that way, and counting those edges would report a cycle
   that does not exist for publishing (cargo strips only the path-only
   dev-dependencies from the published manifest; a versioned one stays in it);
-- skips a version already on crates.io **only when its checksum matches** the
-  `.crate` this tree packages, and fails otherwise: publishing the rest of a
-  release against someone else's upload is permanent. A matching version that is
-  yanked fails too: cut a new version;
+- skips a version already on crates.io **only when it is the same code** as this
+  tree, and fails otherwise: publishing the rest of a release against someone
+  else's upload is permanent. A matching checksum settles it. A mismatch does
+  not, because cargo packs the commit sha (`.cargo_vcs_info.json`) and the
+  workspace `Cargo.lock` into every `.crate`, so a crate whose version was not
+  bumped never matches when packaged from a later commit. On a mismatch the
+  published `.crate` is downloaded from `static.crates.io` (and checked against
+  the index checksum), both are unpacked and compared file by file, modes
+  included, with those two files left out: if only they differ the crate is
+  unchanged and is skipped with a `::notice::`; any other difference fails with
+  an `::error::` naming the crate and the files (sources changed, version not
+  bumped). `Cargo.toml` is compared as packaged, so a difference there fails
+  even when only another cargo version caused it (the error says so). A
+  comparison that cannot be made, such as a failed download, fails. A published
+  version that is yanked fails too: cut a new version;
 - retries a `429` by the RFC 1123 timestamp crates.io gives (an 11-minute wait
   when there is none), up to six attempts per crate;
 - waits for the sparse index to list each version before publishing the crates
   that depend on it.
 
-A dry run packages every crate not yet published, runs `cargo publish --dry-run`
-on them, and only reads crates.io and its index. A version already on crates.io
-has nothing to rehearse, and cargo writes the commit sha into the `.crate`, so a
-later commit never matches it: the dry run reports it with a `::notice::`,
-leaves it out and does not compare checksums. A dependent of such a crate
-resolves it from crates.io, as cargo does. A yanked version still fails, and
-when every crate is published the dry run succeeds with nothing rehearsed
-(`order` still lists them). Only a real run compares checksums: it skips a match
-and fails on a mismatch.
+A dry run packages every crate, compares each one already on crates.io with this
+tree, runs `cargo publish --dry-run` on the crates not yet published, and only
+reads crates.io and its index. How a changed-but-unbumped crate counts depends
+on whether the commit is a release candidate, because versions are bumped only
+when a release is cut and between cuts the sources normally differ from the
+published ones:
+
+- **Some crate is not on crates.io yet** (the bump commit, say): the commit is a
+  release candidate, so a changed published crate fails the dry run with the
+  same `::error::` a real run gives.
+- **Every crate is already published** (between cuts): a changed crate only gets
+  a `::warning::` naming the crate and the files, and the dry run passes, so a
+  push to the default branch stays green. A real run would fail.
+
+A published crate that is unchanged has nothing to rehearse: the dry run reports
+it with a `::notice::` and leaves it out. A dependent of such a crate resolves
+it from crates.io, as cargo does. A yanked version still fails, and when every
+crate is published the dry run succeeds with nothing rehearsed (`order` still
+lists them).
+
+A crate added between cuts and not yet published makes every push a release
+candidate, so any published crate changed since the last cut fails the rehearsal
+until the cut.
 
 ### Inputs
 
@@ -225,8 +250,10 @@ install no toolchain.
 - **`cargo-audit`** runs `cargo audit` over the `Cargo.lock` in the working
   directory, fetching the advisory database as it runs. It fails only on a
   vulnerability: an unmaintained or yanked crate is a warning, and `cargo-deny`
-  is where those are judged. A second lockfile, such as a fuzz crate's, is a
-  second step with its directory as `working-directory`.
+  is where those are judged. A repository that does not track `Cargo.lock`
+  (libraries often do not) needs a `cargo generate-lockfile` step before this
+  action, or there is nothing to audit. A second lockfile, such as a fuzz
+  crate's, is a second step with its directory as `working-directory`.
 - **`machete`** runs `cargo machete`, which reads manifests and sources without
   building anything, and fails on a dependency nothing uses.
 
@@ -283,9 +310,11 @@ jobs:
 
 Rehearse on pushes to `main` in a separate job, without the `release`
 environment, so no approval or secret is involved (`crates-publish` needs no
-token in a dry run). Once a version is published, the rehearsal skips it until
-the next version bump, so it stays green on later commits but only rehearses the
-crates that are not yet on crates.io:
+token in a dry run). Once a version is published, the rehearsal compares it with
+the tree and leaves it out, so it only rehearses the crates that are not yet on
+crates.io. Between cuts it stays green, with a warning for each published crate
+whose sources changed; once a crate has an unpublished version, such a change
+fails it:
 
 ```yaml
 rehearse-release:
