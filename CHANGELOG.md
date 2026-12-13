@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-13
+
 ### Added
 
 - `alpine-apk`: builds an x86_64 Alpine `.apk` from a release's
@@ -20,8 +22,10 @@ and this project adheres to
   `completions` and `man`, or taken from a repo's `APKBUILD.in` with `template`
   (`{VERSION}` and `{SHA512_X86_64}` filled in, any other placeholder fails, and
   files beside it are copied along). A real run refuses a tag that does not
-  start with `v`; `dry-run` builds from the `tarball` input and uploads nothing.
-  Outputs: `apk`, `sha256` and `image`.
+  start with `v` and a `version` that is not the tag without its `v`; a
+  hyphenated (prerelease) tag is refused as "not an apk version"; `dry-run`
+  builds from the `tarball` input and uploads nothing. Outputs: `apk`, `sha256`
+  and `image`.
 
 ## [0.1.1] - 2026-12-13
 
@@ -81,6 +85,7 @@ and this project adheres to
   not expanded), `token` (default `github.token`, needs contents write),
   `overwrite`, `dry-run` (print the body and file list, create nothing).
 
-[Unreleased]: https://github.com/kryptic-sh/actions/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/kryptic-sh/actions/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/kryptic-sh/actions/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/kryptic-sh/actions/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/kryptic-sh/actions/releases/tag/v0.1.0

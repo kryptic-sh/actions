@@ -185,7 +185,7 @@ alpine:
   permissions:
     contents: write
   steps:
-    - uses: kryptic-sh/actions/alpine-apk@vX.Y.Z
+    - uses: kryptic-sh/actions/alpine-apk@v0.2.0
       with:
         description: A tmux-style terminal multiplexer
         license: MIT
@@ -208,12 +208,12 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@<sha> # vX.Y.Z
-      - uses: kryptic-sh/actions/github-release@v0.1.1
+      - uses: kryptic-sh/actions/github-release@v0.2.0
         with:
           files: |
             dist/*.tar.gz
             dist/SHA256SUMS
-      - uses: kryptic-sh/actions/crates-publish@v0.1.1
+      - uses: kryptic-sh/actions/crates-publish@v0.2.0
         with:
           token: ${{ secrets.CARGO_REGISTRY_TOKEN }}
 ```
@@ -233,7 +233,7 @@ rehearse-release:
     contents: read
   steps:
     - uses: actions/checkout@<sha> # vX.Y.Z
-    - uses: kryptic-sh/actions/crates-publish@v0.1.1
+    - uses: kryptic-sh/actions/crates-publish@v0.2.0
       with:
         dry-run: 'true'
 ```

@@ -17,7 +17,8 @@ Each repo gets its own phase file in its own `docs/plan/`, and one slice that:
 
 Waves, in order:
 
-- 0 — hjkl, hodl, inbx, sqeel: their Alpine build is broken. Phase 02 first.
+- 0 — hjkl, hodl, inbx, sqeel: their Alpine build is broken, and is fixed once
+  they adopt `alpine-apk` (v0.2.0).
 - 1 — tmxr: pilot for the full set.
 - 2 — gpur, lyr, dsplr, crcbl, gatr, hudr, hrdr, grft.
 - 3 — capr, ttyr, vt1k, wayr, langr, krypt, pikr, buffr, tikr.
