@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-# The push side the packaging actions share (aur-bin, brew-tap): the key, the
-# pinned host keys, and a clone, commit and push of some files. Sourced by an
-# action's push.sh, which defines `fail` (print an ::error:: and exit) and
-# keeps what is its own: which inputs it checks, and which test hooks it
-# refuses.
+# The push side the packaging actions share: the key, the pinned host keys, and
+# a clone, commit and push of some files. Sourced by an action's push.sh, which
+# defines `fail` (print an ::error:: and exit) and keeps what is its own: which
+# inputs it checks, and which test hooks it refuses.
 
 # Prints the ssh command git pushes over: the key and the pinned host keys it
 # is given, and nothing of the runner's own ssh configuration or host keys.

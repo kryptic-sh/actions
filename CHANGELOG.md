@@ -54,6 +54,29 @@ and this project adheres to
   `directory`, `formula` and `pushed`. The SSH key is written to a mode 600
   file, only the pushing step sees it, and ssh pins GitHub's host keys with
   `StrictHostKeyChecking=yes`.
+- `scoop-bucket`: renders a release's Scoop manifest and pushes it to
+  `bucket/<name>.json` of `kryptic-sh/scoop-bucket` (branch `main`, over
+  `git@github.com:kryptic-sh/scoop-bucket.git`) with the commit message
+  `<name> <version>`, or does nothing when the bucket is up to date. Checksums
+  come from the release's `.sha256` assets, downloaded with `curl -fsSL`; a
+  missing, empty or malformed one fails the action. The manifest is written by
+  `jq` (with the `checkver` and `autoupdate` every repo's manifest has) or
+  filled in from a repo's template, then checked against the release whichever
+  way it was made: valid JSON, an object with `version` (the release's),
+  `description`, `homepage`, `license` and `bin`, `architecture` keys equal to
+  the targets, each entry's `url` the release asset of its own architecture and
+  its `hash` that asset's checksum (a swapped `64bit` and `arm64` fails), an
+  `checkver` and `autoupdate` that follow the same repository and assets and
+  read `$url.sha256`, and no `{PLACEHOLDER}` left. Inputs: `ssh-key`, `name`,
+  `version`, `tag`, `description`, `homepage`, `license` (several are joined
+  with `|`), `binaries`, `depends`, `notes`, `asset`
+  (`{NAME}-v{VERSION}-{TARGET}.zip`), `targets` (`x86_64-pc-windows-msvc` for
+  `64bit` by default, and `aarch64-pc-windows-msvc` for `arm64`), `template` (a
+  repo's `pkg/scoop/<name>.json.in` with `{VERSION}`, `{SHA256_X86_64_WINDOWS}`
+  and `{SHA256_AARCH64_WINDOWS}` for each of `targets` filled in) and `dry-run`.
+  Outputs: `name`, `version`, `directory`, `manifest` and `pushed`. The SSH key
+  is written to a mode 600 file, only the pushing step sees it, and ssh pins
+  GitHub's host keys with `StrictHostKeyChecking=yes`.
 - `crates-publish`: input `index-wait` (default `3600`, seconds; at most six
   digits, anything else is refused), how long to wait for the sparse index to
   list each crate after its upload before the crates that depend on it; the run

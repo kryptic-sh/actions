@@ -1,0 +1,37 @@
+{
+  "version": "{VERSION}",
+  "description": "Fixture tool for the scoop-bucket action",
+  "homepage": "https://github.com/kryptic-sh/actions",
+  "license": "MIT",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/kryptic-sh/actions/releases/download/v{VERSION}/fixtool-v{VERSION}-x86_64-pc-windows-msvc.zip",
+      "hash": "{SHA256_X86_64_WINDOWS}"
+    }
+  },
+  "depends": "nerd-fonts/Hack-NF",
+  "bin": [
+    "fixtool.exe",
+    ".exe"
+  ],
+  "notes": "Enable PowerShell completions: add 'fixtool --completions powershell | Out-String | Invoke-Expression' to your $PROFILE.",
+  "shortcuts": [
+    [
+      "fixtool.exe",
+      "Fixtool"
+    ]
+  ],
+  "checkver": {
+    "github": "https://github.com/kryptic-sh/actions"
+  },
+  "autoupdate": {
+    "architecture": {
+      "64bit": {
+        "url": "https://github.com/kryptic-sh/actions/releases/download/v$version/fixtool-v$version-x86_64-pc-windows-msvc.zip"
+      }
+    },
+    "hash": {
+      "url": "$url.sha256"
+    }
+  }
+}

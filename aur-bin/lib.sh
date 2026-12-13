@@ -5,12 +5,6 @@
 # shellcheck source=../lib/package-checks.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/package-checks.sh"
 
-# A pkgver: no hyphen, colon or space, so a prerelease tag like v1.2.3-rc1 is
-# refused.
-is_version() {
-  [[ "$1" =~ ^[0-9][0-9A-Za-z._+]*$ ]]
-}
-
 # One entry of depends: a package name, optionally with a version constraint.
 is_dependency() {
   local pattern='^[a-z0-9@][a-z0-9@._+-]*((<|>|<=|>=|=)[A-Za-z0-9._:+~-]+)?$'
@@ -20,14 +14,14 @@ is_dependency() {
 # The release asset name pattern: a file name with {NAME}, {VERSION} and {ARCH}
 # in it, the last two required (without them the two architectures, or two
 # versions, would name one file).
-is_asset_pattern() {
+is_arch_asset_pattern() {
   local pattern='^[A-Za-z0-9._+{}-]+$'
   [[ "$1" =~ $pattern && "$1" == *'{VERSION}'* && "$1" == *'{ARCH}'* ]]
 }
 
 # Prints the asset name.
-#   expand_asset <pattern> <name> <version> <arch>
-expand_asset() {
+#   expand_arch_asset <pattern> <name> <version> <arch>
+expand_arch_asset() {
   local pattern="$1"
   pattern=${pattern//'{NAME}'/$2}
   pattern=${pattern//'{VERSION}'/$3}
@@ -116,7 +110,7 @@ PKGBUILD
   for arch in $arches; do
     # The asset as the PKGBUILD writes it, with pkgver left to makepkg.
     # shellcheck disable=SC2016
-    asset=$(expand_asset "$asset_pattern" "$name" '${pkgver}' "$arch")
+    asset=$(expand_arch_asset "$asset_pattern" "$name" '${pkgver}' "$arch")
     echo "source_$arch=(\"$asset::$base/$asset\")"
   done
   for arch in $arches; do

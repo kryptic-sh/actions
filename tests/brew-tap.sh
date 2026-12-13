@@ -50,6 +50,9 @@ check_no() {
   echo "ok: $what"
 }
 
+messy=$'\n  MIT \t Apache-2.0\r\n'
+normalize_lists messy
+check_eq "a list loses its blank lines, repeats and ends" "[$messy]" "[MIT Apache-2.0]"
 check_eq "version of a tag" "$(version_of_tag v1.2.3)" 1.2.3
 check_no "a tag without v has no version" version_of_tag 1.2.3
 check_ok "formula name" is_formula_name tmxr
@@ -64,11 +67,11 @@ check_no "empty formula name" is_formula_name ""
 check_eq "class of a name" "$(class_of tmxr)" Tmxr
 check_eq "class of a hyphenated name" "$(class_of foo-bar)" FooBar
 check_eq "class of a name with digits" "$(class_of a1-b2)" A1B2
-check_ok "plain version" is_formula_version 1.2.3
-check_ok "version with a plus and an underscore" is_formula_version 1.2.3_rc1+git
-check_no "hyphenated version" is_formula_version 1.2.3-rc1
-check_no "version with a quote" is_formula_version '1.2"3'
-check_no "empty version" is_formula_version ""
+check_ok "plain version" is_release_version 1.2.3
+check_ok "version with a plus and an underscore" is_release_version 1.2.3_rc1+git
+check_no "hyphenated version" is_release_version 1.2.3-rc1
+check_no "version with a quote" is_release_version '1.2"3'
+check_no "empty version" is_release_version ""
 check_ok "formula text with a hash" is_formula_text 'A C# editor'
 check_no "formula text with an interpolation" is_formula_text 'a #{b}'
 check_no "formula text with an instance variable interpolation" is_formula_text 'a #@b'

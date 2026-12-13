@@ -240,6 +240,46 @@ item ships, delete it here rather than marking it done (`CHANGELOG.md` and
   (`class`, `on_arm`, `url` followed by `sha256`). It needs its own action or a
   `cask` mode; decide when buffr migrates.
 
+- **`scoop-bucket` has had no run outside CI.** It was written and statically
+  checked (shellcheck, YAML, the fixtures parsed as JSON) only; nothing was
+  executed. Every behaviour, the `jq` programs in `scoop-bucket/lib.sh` and
+  `scoop-bucket/build.sh` included, is first exercised by
+  `tests/scoop-bucket.sh` and the self-tests in CI; expect the first run to find
+  slips.
+- **`scoop-bucket`'s output is never run through Scoop.** The checks are the
+  action's own (fields, urls, hashes, `autoupdate`), not Scoop's schema
+  (`schema.json` of ScoopInstaller/Scoop) and not `scoop checkver` or
+  `scoop install`; nothing on a Linux runner is Scoop. Options: validate against
+  the schema (a pinned copy and a JSON Schema validator, a new dependency) or a
+  Windows job that installs from a local bucket. Decide after the first release
+  through it.
+- **`scoop-bucket` joins several licenses with `|`** (`MIT|Apache-2.0`), from
+  memory of Scoop's convention, not from its documentation read here. No repo
+  has more than one license in its manifest; check before the first one does.
+- **`scoop-bucket` accepts what the checks do not forbid in a template** and
+  pushes it as written: unknown top-level keys (a junk key, or the `"##"`
+  comment key), a top-level `url` or `hash` beside `architecture`, and duplicate
+  keys (`jq` and Scoop's JSON reader are each assumed to keep the last; not
+  verified for Scoop). `notes` in generated mode is one line (Scoop also takes
+  an array of lines), and there are no inputs for `shortcuts`, `persist`,
+  `extract_dir` or a per-architecture `bin`: one repo (buffr) needs `shortcuts`,
+  so they stay `template` territory.
+- **buffr does not fit `scoop-bucket` yet.** Its zips are
+  `buffr-<version>-x64.zip` and `buffr-<version>-arm64.zip`, with `{SHA256_X64}`
+  and `{SHA256_ARM64}` in its template; `asset` knows `{NAME}`, `{VERSION}` and
+  `{TARGET}` (the triple) only. Either rename its release assets to the triple
+  names, or add an `{ARCH}` token to `asset` (and the template placeholders)
+  when buffr migrates; the template then also carries its `shortcuts`.
+- **`scoop-bucket/known_hosts` is a copy of `brew-tap/known_hosts`.**
+  `tests/scoop-bucket.sh` fails if they differ. Moving both into one shared
+  GitHub `known_hosts` in `lib/` means editing `brew-tap` and its test.
+- **`scoop-bucket` pushes a downgrade and can race another release**, like
+  `brew-tap` (see above): an old tag's re-run replaces the bucket's newer
+  manifest, and two repos releasing at once can have the slower push rejected as
+  non fast-forward. Both share `ssh_push` in `lib/ssh-push.sh`.
+- **`scoop-bucket`'s self-test fixtures name `kryptic-sh/actions`** (the urls
+  come from `GITHUB_REPOSITORY`), so the self-test fails on a fork.
+
 - **`audit-bad`'s lockfile pins a vulnerable crate on purpose** (smallvec 1.6.0,
   RUSTSEC-2021-0003), so it is committed as `Cargo.lock.fixture`: a `Cargo.lock`
   there would raise Dependabot alerts on this repository. The self-test job and

@@ -67,11 +67,7 @@ image=${INPUT_IMAGE:-}
 repository=${GITHUB_REPOSITORY:-}
 base_url=${AUR_BIN_TEST_BASE_URL:-}
 
-# The lists are whitespace-separated, a newline (a YAML block scalar) included:
-# one space between words, so that what is checked is what is rendered.
-for list in arches license binaries depends; do
-  printf -v "$list" '%s' "${!list//[$'\t\n\r']/ }"
-done
+normalize_lists arches license binaries depends
 
 for flag in dry_run completions man; do
   case "${!flag}" in
@@ -87,8 +83,7 @@ done
 is_word "$name" || fail "name '${name}' is not a package name (lower-case letters, digits, . _ + -)"
 is_arch_list "$arches" || fail "arches '${arches}' must be x86_64 and/or aarch64, each once"
 read -r -a arch_list <<<"$arches"
-arches="${arch_list[*]}"
-is_asset_pattern "$asset_pattern" ||
+is_arch_asset_pattern "$asset_pattern" ||
   fail "asset '${asset_pattern}' must be a file name with {VERSION} and {ARCH} in it"
 [[ "$pkgrel" =~ ^[1-9][0-9]*$ ]] || fail "pkgrel '${pkgrel}' is not a positive integer"
 
@@ -102,7 +97,7 @@ if [ -z "$version" ]; then
   version=$(version_of_tag "$tag") ||
     fail "tag '${tag}' does not start with 'v'; set version, or run on a vX.Y.Z tag"
 fi
-is_version "$version" ||
+is_release_version "$version" ||
   fail "version '${version}' is not a pkgver (digits, letters, . _ and +; no hyphen)"
 if [ "$dry_run" = false ] && [ "$version" != "${tag#v}" ]; then
   fail "version '${version}' is not the tag '${tag}' without its 'v'"
@@ -128,7 +123,7 @@ if [ -z "$template" ]; then
     is_dependency "$word" || fail "'${word}' is not a valid package name in depends"
   done
   if [ "$completions" = true ] || [ "$man" = true ]; then
-    [[ " ${binaries//[$'\t\n']/ } " == *" $name "* ]] ||
+    [[ " $binaries " == *" $name "* ]] ||
       fail "completions and man run '${name}' from the tarball, but binaries does not install it"
   fi
   while IFS= read -r entry; do
@@ -178,7 +173,7 @@ chmod 777 "$scratch/out"
 checksums=""
 fetch_checksum() {
   local arch="$1" asset sum
-  asset=$(expand_asset "$asset_pattern" "$name" "$version" "$arch")
+  asset=$(expand_arch_asset "$asset_pattern" "$name" "$version" "$arch")
   echo "Downloading ${base_url}/${asset}.sha256"
   curl -fsSL -o "$scratch/$arch.sha256" "${base_url}/${asset}.sha256" ||
     fail "could not download ${base_url}/${asset}.sha256"
@@ -238,7 +233,7 @@ srcinfo_pkgrel=$(srcinfo_values "$srcinfo" pkgrel)
 [[ "$srcinfo_pkgrel" =~ ^[1-9][0-9]*$ ]] ||
   fail "the PKGBUILD's pkgrel '${srcinfo_pkgrel}' is not a positive integer"
 for arch in $arches; do
-  asset=$(expand_asset "$asset_pattern" "$name" "$version" "$arch")
+  asset=$(expand_arch_asset "$asset_pattern" "$name" "$version" "$arch")
   [ "$(srcinfo_values "$srcinfo" "sha256sums_$arch")" = "$(checksum_for "$arch" "$checksums")" ] ||
     fail "the PKGBUILD's sha256sums_${arch} is not the checksum of ${asset} from the release"
   [[ "$(srcinfo_values "$srcinfo" "source_$arch")" == *"/${asset}" ]] ||

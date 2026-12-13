@@ -11,6 +11,7 @@ is one directory at the repo root, so a caller writes
 | [`alpine-apk`](#alpine-apk)                          | Builds an Alpine `.apk` from a release's musl tarball and uploads it.         |
 | [`aur-bin`](#aur-bin)                                | Renders a release's PKGBUILD and `.SRCINFO` and pushes them to the AUR.       |
 | [`brew-tap`](#brew-tap)                              | Renders a release's Homebrew formula and pushes it to the Homebrew tap.       |
+| [`scoop-bucket`](#scoop-bucket)                      | Renders a release's Scoop manifest and pushes it to the Scoop bucket.         |
 | [`cargo-deny`](#cargo-deny-cargo-audit-and-machete)  | Runs a pinned cargo-deny against the repo's `deny.toml`.                      |
 | [`cargo-audit`](#cargo-deny-cargo-audit-and-machete) | Runs a pinned cargo-audit over the repo's `Cargo.lock`.                       |
 | [`machete`](#cargo-deny-cargo-audit-and-machete)     | Runs a pinned cargo-machete to find unused dependencies.                      |
@@ -556,6 +557,154 @@ allow that one. `environment: release` is where the `BREW_SSH_KEY` secret lives.
 Pass `tag` explicitly when the job can run on a branch (a `workflow_dispatch`),
 as for `alpine-apk`. A repo with a template adds `actions/checkout` and
 `template: pkg/homebrew/<name>.rb.in`.
+
+## scoop-bucket
+
+Publishes a release's prebuilt Windows zips as a Scoop manifest in
+`kryptic-sh/scoop-bucket`, at `bucket/<name>.json`. For each target in `targets`
+(`x86_64-pc-windows-msvc`, the manifest's `64bit`, by default, and
+`aarch64-pc-windows-msvc`, its `arm64`) it reads the checksum from the release's
+`<asset>.sha256` file, downloaded with `curl -fsSL` (a missing file, an empty
+one or an error page fails the action; none is ever taken for a checksum),
+renders the manifest and checks it. The caller's job is a plain `ubuntu-latest`
+job (the action needs `jq`, which it has). It needs `actions/checkout` only when
+it passes `template`.
+
+The release's assets are one zip per target, named by the `asset` input (default
+`<name>-v<version>-<target>.zip`), each with a `.sha256` asset beside it,
+holding the binaries at the top level of the zip (the manifest has no
+`extract_dir`).
+
+- **Generated manifest** (the default): from `name`, `version`, `description`,
+  `homepage`, `license`, `binaries`, `depends`, `notes`, `asset` and `targets`.
+  The JSON is written by `jq`, so no text needs escaping, in a fixed key order
+  (`version`, `description`, `homepage`, `license`, `architecture`, `depends`,
+  `bin`, `notes`, `checkver`, `autoupdate`) and a fixed architecture order
+  (`64bit`, then `arm64`) whatever the order of `targets`. Several `license`
+  identifiers are joined with `|`, Scoop's "any of"; each of `binaries` gets
+  `.exe` in `bin` (one is a string, several an array), and `depends` is a string
+  or an array the same way. `checkver` is `{"github": <the repository's URL>}`
+  and `autoupdate` points each architecture at the same asset with `$version` in
+  place of the version and reads its hash from `$url.sha256`: every manifest the
+  repos ship has both, so the output always does. For tmxr's inputs the result
+  is tmxr's own `pkg/scoop/tmxr.json.in` filled in (`tests/scoop-bucket.sh`
+  compares them with `jq -S`, and does the same for gatr's, which has both
+  architectures, and lyr's, which has `depends`; it also shows the comparison
+  failing for a missing note, a wrong checksum, a swapped pair of checksums, a
+  missing dependency and another binary).
+- **`template`**: a repo's own manifest template, with `{VERSION}` and the
+  `{SHA256_X86_64_WINDOWS}` and `{SHA256_AARCH64_WINDOWS}` of each target in
+  `targets` filled in, the placeholders the repos use today. It holds a
+  placeholder for each listed target and for no other: a missing one, or one
+  left over for an unlisted target, fails the action, as does any other
+  `{PLACEHOLDER}`. A template can carry what the inputs cannot say (`shortcuts`,
+  `persist`, `extract_dir`...); it is pushed as written, not reformatted.
+- **Checks**, whichever way the manifest was made, on the file that is pushed:
+  it is valid JSON and an object; `version`, `description` and `homepage` are
+  non-empty strings, `license` a non-empty string (or an object with an
+  `identifier`) and `bin` a file name or a non-empty array of file names and
+  `[exe, alias]` arrays (never a bare extension; a `bin` inside each
+  `architecture` entry alone does not count); `version` is the release's;
+  `architecture` has exactly the keys of `targets` (`64bit`, `arm64`); each
+  entry's `url` is literally
+  `https://github.com/<repository>/releases/download/v<version>/<asset>` for the
+  asset of the target **of its own key** and its `hash` is the checksum fetched
+  for that asset, so a manifest that gives Windows on Arm the x86_64 zip fails
+  even when each hash is its url's. When `checkver` is there it is
+  `{"github": <the repository's URL>}`, the only form the repos use. When
+  `autoupdate` is there, its `architecture` has the same keys with the same
+  assets under `$version`, its `hash` url is `$url.sha256`, and it has no `url`
+  of its own and no `hash` per architecture, so the bucket's own autoupdate
+  cannot move users to another file. A template with a hard-coded version or
+  checksum, an invalid or missing field, a `url` that names another file, or an
+  architecture the targets do not list fails here. A prerelease tag such as
+  `v1.2.3-rc1` fails because the bucket's newest version would become the
+  prerelease. The manifest is not run through `scoop checkver` or installed:
+  nothing on the runner is Scoop.
+- **Real run**: pushes to `git@github.com:kryptic-sh/scoop-bucket.git` branch
+  `main` with the commit message `<name> <version>`, and does nothing when the
+  file is what the bucket already has. The tag must start with `v` and `version`
+  must be the tag without it. The key is written to a mode 600 file in a fresh
+  directory and deleted at the end; ssh runs with `StrictHostKeyChecking=yes`
+  against GitHub's host keys pinned in `scoop-bucket/known_hosts`, and with
+  `-F /dev/null` so the runner's ssh configuration is ignored. The paths in
+  `GIT_SSH_COMMAND` are absolute and set in the script (see `brew-tap` for why).
+  Only the step that pushes sees the key, and it is never printed.
+- **Dry run**: renders and checks as above, downloading the `.sha256` files, and
+  pushes nothing, so the release for the tag must exist. To rehearse on a branch
+  pass the last release's `tag`.
+
+### Inputs
+
+| Input         | Default                          | Meaning                                                                                                                                                                     |
+| ------------- | -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ssh-key`     | `''`                             | A deploy key with write access to the bucket. Required unless `dry-run`.                                                                                                    |
+| `name`        | the repository's name            | Upstream name, as the assets are named, and the manifest's name: lower-case letters, digits and `.`, `_`, `+`, `-`.                                                         |
+| `version`     | the tag without its v            | Manifest version: digits and letters with `.`, `_` and `+`, no hyphen. The release read is `v<version>`, so a dry run with a `version` other than the tag's reads that one. |
+| `tag`         | `github.ref_name`                | The release tag, `vX.Y.Z`.                                                                                                                                                  |
+| `description` | `''`                             | One-line description. Required unless `template` is set.                                                                                                                    |
+| `homepage`    | the repository's URL             | Manifest homepage.                                                                                                                                                          |
+| `license`     | `''`                             | Whitespace-separated SPDX identifiers, joined with a bar. Required unless `template` is set.                                                                                |
+| `binaries`    | the manifest name                | Whitespace-separated binaries in the zip to put on the `PATH`, without `.exe`.                                                                                              |
+| `depends`     | `''`                             | Whitespace-separated Scoop packages to install first, `name` or `bucket/name`.                                                                                              |
+| `notes`       | `''`                             | One line shown after installing (no newline).                                                                                                                               |
+| `asset`       | `{NAME}-v{VERSION}-{TARGET}.zip` | Asset name; `{VERSION}` and `{TARGET}` are required, `{NAME}` is the name.                                                                                                  |
+| `targets`     | `x86_64-pc-windows-msvc`         | Whitespace-separated targets the release ships a zip and `.sha256` for: `x86_64-pc-windows-msvc` (`64bit`) and `aarch64-pc-windows-msvc` (`arm64`).                         |
+| `template`    | `''`                             | Path of a manifest template to use instead of generating one.                                                                                                               |
+| `dry-run`     | `false`                          | Render and check; push nothing.                                                                                                                                             |
+
+### Outputs
+
+| Output      | Meaning                                                                                   |
+| ----------- | ----------------------------------------------------------------------------------------- |
+| `name`      | The manifest's name.                                                                      |
+| `version`   | The manifest's version.                                                                   |
+| `directory` | Absolute path of the directory the manifest was rendered into, under `RUNNER_TEMP`.       |
+| `manifest`  | Absolute path of the rendered manifest, `<directory>/bucket/<name>.json`.                 |
+| `pushed`    | `true` when a commit was pushed, `false` for a dry run or when the bucket was up to date. |
+
+Which repos fit which mode, from their `pkg/scoop/<name>.json.in` today (every
+one but buffr ships `<name>-v<version>-x86_64-pc-windows-msvc.zip`, and gatr
+also `-aarch64-pc-windows-msvc.zip`, with the binary at the top level of the
+zip):
+
+- **Generated**: crcbl, gpur, hjkl, krypt and sqeel (a binary; they differ in
+  `description` and `homepage`, which is a site for crcbl, hjkl and sqeel),
+  grft, hrdr, hudr, infr and tmxr with `notes`, lyr and pikr with `depends` (a
+  font from the `nerd-fonts` bucket), and gatr with `targets` of both
+  architectures and `notes`. The tests fill tmxr's, gatr's and lyr's templates
+  and compare them with the generated manifest; the others were compared by
+  reading, and differ from those only in text. The key order differs (pikr's
+  template lists `depends` before `architecture`), the content does not.
+- **Neither**: buffr. Its zips are named `buffr-<version>-x64.zip` and
+  `-arm64.zip` (no `v`, no target triple), which `asset` cannot say, and its
+  manifest has `shortcuts`; the action fetches the checksums under `asset` and
+  `targets`, so a template alone does not help. See the backlog.
+
+```yaml
+scoop:
+  needs: [publish-github-release]
+  runs-on: ubuntu-latest
+  environment: release
+  if: ${{ !contains(github.ref_name, '-') }}
+  steps:
+    - uses: kryptic-sh/actions/scoop-bucket@v0.6.0
+      with:
+        ssh-key: ${{ secrets.SCOOP_SSH_KEY }}
+        description:
+          A tmux-style terminal multiplexer for Linux, macOS and Windows
+        license: MIT
+        notes: >-
+          Enable PowerShell completions: add 'tmxr --completions powershell |
+          Out-String | Invoke-Expression' to your $PROFILE.
+```
+
+The `if:` skips prerelease tags, which the action refuses: a skipped job reports
+`skipped`, so a verdict job that requires every result to be `success` must
+allow that one. `environment: release` is where the `SCOOP_SSH_KEY` secret
+lives. Pass `tag` explicitly when the job can run on a branch (a
+`workflow_dispatch`), as for `alpine-apk`. A repo with a template adds
+`actions/checkout` and `template: pkg/scoop/<name>.json.in`.
 
 ## cargo-deny, cargo-audit and machete
 

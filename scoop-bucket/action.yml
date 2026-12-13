@@ -1,0 +1,141 @@
+name: scoop-bucket
+description: >-
+  Render a release's Scoop manifest, check it against the release, and push it
+  to the kryptic-sh/scoop-bucket bucket.
+author: kryptic-sh
+inputs:
+  ssh-key:
+    description: >-
+      Private key with write access to kryptic-sh/scoop-bucket (a deploy key),
+      from a secret (the SCOOP_SSH_KEY of the release environment). Needed
+      unless dry-run is true.
+    required: false
+    default: ''
+  name:
+    description: >-
+      Upstream name, as the release assets are named, and the manifest's name.
+      Default is the repository's name.
+    required: false
+    default: ''
+  version:
+    description: >-
+      Manifest version, digits and letters with . _ and + (no hyphen). Default
+      is the tag without its v. A real run requires it to match the tag. The
+      release read is always `v<version>`: a dry run whose `version` is not the
+      tag's reads the release of `version`, not of the tag.
+    required: false
+    default: ''
+  tag:
+    description: The release tag, vX.Y.Z.
+    required: false
+    default: ${{ github.ref_name }}
+  description:
+    description: One-line description. Required unless template is set.
+    required: false
+    default: ''
+  homepage:
+    description: Manifest homepage. Default is the repository's URL.
+    required: false
+    default: ''
+  license:
+    description: >-
+      Whitespace-separated SPDX identifiers; several are written joined with
+      `|`, Scoop's "any of". Required unless template is set.
+    required: false
+    default: ''
+  binaries:
+    description: >-
+      Whitespace-separated binaries in the zip to put on the PATH, without
+      `.exe`. Default is the manifest name.
+    required: false
+    default: ''
+  depends:
+    description: >-
+      Whitespace-separated Scoop packages to install first, `name` or
+      `bucket/name`. Default is none.
+    required: false
+    default: ''
+  notes:
+    description: One line shown after installing. Default is none.
+    required: false
+    default: ''
+  asset:
+    description: >-
+      Release asset name, with {NAME}, {VERSION} and {TARGET} filled in, one zip
+      per target. Each has a `.sha256` asset beside it.
+    required: false
+    default: '{NAME}-v{VERSION}-{TARGET}.zip'
+  targets:
+    description: >-
+      Whitespace-separated targets the release ships a zip and `.sha256` for:
+      x86_64-pc-windows-msvc (the manifest's 64bit) and aarch64-pc-windows-msvc
+      (arm64). A template holds a {SHA256_X86_64_WINDOWS} or
+      {SHA256_AARCH64_WINDOWS} placeholder for each of them and for no other.
+    required: false
+    default: x86_64-pc-windows-msvc
+  template:
+    description: >-
+      Path of a repo's manifest template, used instead of generating a manifest.
+      {VERSION} and a {SHA256_X86_64_WINDOWS} or {SHA256_AARCH64_WINDOWS} for
+      each of targets are filled in; any other {PLACEHOLDER} fails the action.
+    required: false
+    default: ''
+  dry-run:
+    description: >-
+      Render and check the manifest, downloading the .sha256 files, and push
+      nothing.
+    required: false
+    default: 'false'
+
+outputs:
+  name:
+    description: The manifest's name.
+    value: ${{ steps.render.outputs.name }}
+  version:
+    description: The manifest's version.
+    value: ${{ steps.render.outputs.version }}
+  directory:
+    description: >-
+      Absolute path of the directory the manifest was rendered into, under the
+      runner's temp directory.
+    value: ${{ steps.render.outputs.directory }}
+  manifest:
+    description:
+      Absolute path of the rendered manifest, `<directory>/bucket/<name>.json`.
+    value: ${{ steps.render.outputs.manifest }}
+  pushed:
+    description: >-
+      'true' when a commit was pushed to the bucket, 'false' for a dry run or
+      when the bucket already had this manifest.
+    value: ${{ steps.push.outputs.pushed }}
+
+runs:
+  using: composite
+  steps:
+    - id: render
+      shell: bash
+      env:
+        INPUT_NAME: ${{ inputs.name }}
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_TAG: ${{ inputs.tag }}
+        INPUT_DESCRIPTION: ${{ inputs.description }}
+        INPUT_HOMEPAGE: ${{ inputs.homepage }}
+        INPUT_LICENSE: ${{ inputs.license }}
+        INPUT_BINARIES: ${{ inputs.binaries }}
+        INPUT_DEPENDS: ${{ inputs.depends }}
+        INPUT_NOTES: ${{ inputs.notes }}
+        INPUT_ASSET: ${{ inputs.asset }}
+        INPUT_TARGETS: ${{ inputs.targets }}
+        INPUT_TEMPLATE: ${{ inputs.template }}
+        INPUT_DRY_RUN: ${{ inputs.dry-run }}
+      run: bash "${{ github.action_path }}/build.sh"
+    # Only this step sees the key.
+    - id: push
+      shell: bash
+      env:
+        INPUT_SSH_KEY: ${{ inputs.ssh-key }}
+        INPUT_DRY_RUN: ${{ inputs.dry-run }}
+        SCOOP_DIRECTORY: ${{ steps.render.outputs.directory }}
+        SCOOP_NAME: ${{ steps.render.outputs.name }}
+        SCOOP_VERSION: ${{ steps.render.outputs.version }}
+      run: bash "${{ github.action_path }}/push.sh"

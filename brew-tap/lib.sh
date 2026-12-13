@@ -28,34 +28,10 @@ class_of() {
   printf '%s\n' "$out"
 }
 
-# A formula version: it is written inside double quotes and into URLs. No
-# hyphen, so a prerelease tag such as v1.2.3-rc1 is refused and never becomes
-# the tap's newest version.
-is_formula_version() {
-  [[ "$1" =~ ^[0-9][0-9A-Za-z._+]*$ ]]
-}
-
 # Free text written inside the formula's double quotes: what is_plain_text
 # allows, and no `#{` or `#@`, which Ruby interpolates inside double quotes.
 is_formula_text() {
   is_plain_text "$1" && [[ "$1" != *'#{'* && "$1" != *'#@'* ]]
-}
-
-# The release asset name pattern: a file name with {NAME}, {VERSION} and
-# {TARGET} in it, the last two required (without them the targets, or two
-# versions, would name one file).
-is_asset_pattern() {
-  local pattern='^[A-Za-z0-9._+{}-]+$'
-  [[ "$1" =~ $pattern && "$1" == *'{VERSION}'* && "$1" == *'{TARGET}'* ]]
-}
-
-# Prints the asset name.
-#   expand_asset <pattern> <name> <version> <target>
-expand_asset() {
-  local pattern="$1"
-  pattern=${pattern//'{NAME}'/$2}
-  pattern=${pattern//'{VERSION}'/$3}
-  printf '%s\n' "${pattern//'{TARGET}'/$4}"
 }
 
 # A non-empty, duplicate-free list of release targets.

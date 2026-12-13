@@ -60,11 +60,7 @@ repository=${GITHUB_REPOSITORY:-}
 base_url=${BREW_TAP_TEST_BASE_URL:-}
 brew_hook=${BREW_TAP_TEST_BREW:-}
 
-# The lists are whitespace-separated, a newline (a YAML block scalar) included:
-# one space between words, so that what is checked is what is rendered.
-for list in targets license binaries; do
-  printf -v "$list" '%s' "${!list//[$'\t\n\r']/ }"
-done
+normalize_lists targets license binaries
 
 for flag in dry_run completions man; do
   case "${!flag}" in
@@ -83,7 +79,6 @@ is_target_list "$targets" ||
 targets_cover_both_arches "$targets" ||
   fail "targets '${targets}' must hold both aarch64 and x86_64 for each OS it names"
 read -r -a target_list <<<"$targets"
-targets="${target_list[*]}"
 is_asset_pattern "$asset_pattern" ||
   fail "asset '${asset_pattern}' must be a file name with {VERSION} and {TARGET} in it"
 
@@ -97,7 +92,7 @@ if [ -z "$version" ]; then
   version=$(version_of_tag "$tag") ||
     fail "tag '${tag}' does not start with 'v'; set version, or run on a vX.Y.Z tag"
 fi
-is_formula_version "$version" ||
+is_release_version "$version" ||
   fail "version '${version}' is not a formula version (digits and letters, with . _ and +; no hyphen)"
 if [ "$dry_run" = false ] && [ "$version" != "${tag#v}" ]; then
   fail "version '${version}' is not the tag '${tag}' without its 'v'"
@@ -119,7 +114,7 @@ if [ -z "$template" ]; then
     is_word "$word" || fail "'${word}' is not a valid binary name"
   done
   if [ "$completions" = true ] || [ "$man" = true ]; then
-    [[ " ${binaries//[$'\t\n']/ } " == *" $name "* ]] ||
+    [[ " $binaries " == *" $name "* ]] ||
       fail "completions and man run '${name}' from the tarball, but binaries does not install it"
   fi
 elif [ ! -f "$template" ]; then

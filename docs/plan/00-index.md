@@ -8,7 +8,7 @@ its phase file, with its status. Open decisions and deferred work live in the
 - 01 — `crates-publish` and `github-release`, with CI self-tests — done (v0.1.0)
 - 02 — `alpine-apk` — done (v0.2.0)
 - [03 — `aur-bin`, `brew-tap`, `scoop-bucket`](03-aur-brew-scoop.md) — in
-  progress: `aur-bin` and `brew-tap` built
+  progress: `aur-bin`, `brew-tap` and `scoop-bucket` built, awaiting a tag
 - [04 — `release-verify`](04-release-verify.md) — planned
 - 05 — shared check actions — done (`cargo-deny`, `cargo-audit` and `machete` in
   v0.3.0; `rust-setup`, `miri` and `ci-verdict` in v0.5.0)

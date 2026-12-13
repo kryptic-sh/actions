@@ -44,7 +44,7 @@ jobs:
         run:
           shellcheck alpine-apk/*.sh aur-bin/*.sh brew-tap/*.sh ci-verdict/*.sh
           crates-publish/*.sh github-release/*.sh miri/*.sh rust-setup/*.sh
-          lib/*.sh tests/*.sh tests/fixtures/alpine-apk/*.sh
+          scoop-bucket/*.sh lib/*.sh tests/*.sh tests/fixtures/alpine-apk/*.sh
           tests/fixtures/alpine-apk/fixtool
           tests/fixtures/alpine-apk/fixtool-extra
 
@@ -110,6 +110,19 @@ jobs:
         with:
           persist-credentials: false
       - run: tests/brew-tap.sh
+
+  # Renders the generated manifest against tmxr's, gatr's and lyr's own
+  # templates, builds generated and template manifests for one architecture and
+  # for both, and pushes to a local bare repository standing in for the bucket.
+  test-scoop-bucket-script:
+    name: test scoop-bucket script
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: tests/scoop-bucket.sh
 
   # The helpers cargo-deny, cargo-audit and machete share, and the version
   # each action pins. The tools themselves run in the self-tests below.
@@ -873,6 +886,306 @@ jobs:
           test "$NOKEYCONTROL" = success
           test "$STYLECONTROL" = success
 
+  # The action as a caller runs it, in dry-run mode: a generated and a template
+  # manifest for x86_64, a generated and a template one for both
+  # architectures and a generated one for aarch64 alone, against the fixture
+  # release's .sha256 files served locally.
+  selftest-scoop-bucket:
+    name: self-test scoop-bucket (${{ matrix.mode }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [generated, template, all-targets, template-all, arm64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Serve the fixture release's checksums
+        run: |
+          port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+          nohup python3 -m http.server "$port" --bind 127.0.0.1 \
+            --directory tests/fixtures/scoop-bucket/assets >"$RUNNER_TEMP/server.log" 2>&1 &
+          for _ in $(seq 50); do
+            curl -fsS -o /dev/null "http://127.0.0.1:${port}/" && break
+            sleep 0.1
+          done
+          curl -fsS -o /dev/null "http://127.0.0.1:${port}/"
+          echo "SCOOP_BUCKET_TEST_BASE_URL=http://127.0.0.1:${port}" >>"$GITHUB_ENV"
+      - id: generated
+        if: matrix.mode == 'generated'
+        uses: ./scoop-bucket
+        with:
+          name: fixtool
+          tag: v1.0.0
+          description: Fixture tool for the scoop-bucket action
+          license: MIT
+          # A block scalar ends in a newline: no empty binary may follow.
+          binaries: |
+            fixtool
+            fixtool-extra
+          depends: nerd-fonts/Hack-NF
+          notes: >-
+            Enable PowerShell completions: add 'fixtool --completions powershell
+            | Out-String | Invoke-Expression' to your $PROFILE.
+          dry-run: 'true'
+      - id: template
+        if: matrix.mode == 'template'
+        uses: ./scoop-bucket
+        with:
+          name: fixtool
+          tag: v1.0.0
+          template: tests/fixtures/scoop-bucket/template/fixtool.json.in
+          dry-run: 'true'
+      - id: all
+        if: matrix.mode == 'all-targets'
+        uses: ./scoop-bucket
+        with:
+          name: fixtool
+          tag: v1.0.0
+          description: Fixture tool for the scoop-bucket action
+          license: MIT Apache-2.0
+          binaries: fixtool fixtool-extra
+          depends: nerd-fonts/Hack-NF
+          notes: >-
+            Enable PowerShell completions: add 'fixtool --completions powershell
+            | Out-String | Invoke-Expression' to your $PROFILE.
+          targets: x86_64-pc-windows-msvc aarch64-pc-windows-msvc
+          dry-run: 'true'
+      - id: templateall
+        if: matrix.mode == 'template-all'
+        uses: ./scoop-bucket
+        with:
+          name: fixtool
+          tag: v1.0.0
+          template: tests/fixtures/scoop-bucket/template-all/fixtool.json.in
+          targets: x86_64-pc-windows-msvc aarch64-pc-windows-msvc
+          dry-run: 'true'
+      - id: arm64
+        if: matrix.mode == 'arm64'
+        uses: ./scoop-bucket
+        with:
+          name: fixtool
+          tag: v1.0.0
+          description: Fixture tool for the scoop-bucket action
+          license: MIT
+          binaries: fixtool fixtool-extra
+          depends: nerd-fonts/Hack-NF
+          notes: >-
+            Enable PowerShell completions: add 'fixtool --completions powershell
+            | Out-String | Invoke-Expression' to your $PROFILE.
+          targets: aarch64-pc-windows-msvc
+          dry-run: 'true'
+      - name: Check what was rendered
+        env:
+          # The template for both architectures is verified as its own mode.
+          VERIFY: ${{ matrix.mode }}
+          DIRECTORY:
+            ${{ steps.generated.outputs.directory ||
+            steps.template.outputs.directory || steps.all.outputs.directory ||
+            steps.templateall.outputs.directory || steps.arm64.outputs.directory
+            }}
+          NAME:
+            ${{ steps.generated.outputs.name || steps.template.outputs.name ||
+            steps.all.outputs.name || steps.templateall.outputs.name ||
+            steps.arm64.outputs.name }}
+          VERSION:
+            ${{ steps.generated.outputs.version ||
+            steps.template.outputs.version || steps.all.outputs.version ||
+            steps.templateall.outputs.version || steps.arm64.outputs.version }}
+          MANIFEST:
+            ${{ steps.generated.outputs.manifest ||
+            steps.template.outputs.manifest || steps.all.outputs.manifest ||
+            steps.templateall.outputs.manifest || steps.arm64.outputs.manifest
+            }}
+          PUSHED:
+            ${{ steps.generated.outputs.pushed || steps.template.outputs.pushed
+            || steps.all.outputs.pushed || steps.templateall.outputs.pushed ||
+            steps.arm64.outputs.pushed }}
+        run: |
+          test "$NAME" = fixtool
+          test "$VERSION" = 1.0.0
+          test "$PUSHED" = false
+          test "$MANIFEST" = "$DIRECTORY/bucket/fixtool.json"
+          tests/scoop-bucket-verify.sh "$VERIFY" "$DIRECTORY"
+
+  selftest-scoop-bucket-refusals:
+    name: self-test scoop-bucket refusals
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Serve the fixture release's checksums
+        run: |
+          port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+          nohup python3 -m http.server "$port" --bind 127.0.0.1 \
+            --directory tests/fixtures/scoop-bucket/assets >"$RUNNER_TEMP/server.log" 2>&1 &
+          for _ in $(seq 50); do
+            curl -fsS -o /dev/null "http://127.0.0.1:${port}/" && break
+            sleep 0.1
+          done
+          curl -fsS -o /dev/null "http://127.0.0.1:${port}/"
+          echo "SCOOP_BUCKET_TEST_BASE_URL=http://127.0.0.1:${port}" >>"$GITHUB_ENV"
+      # The reasons are asserted by tests/scoop-bucket.sh; here only that each is
+      # refused through the action as a caller runs it.
+      - id: notag
+        continue-on-error: true
+        uses: ./scoop-bucket
+        with:
+          name: fixtool
+          tag: '1.0.0'
+          description: fixture
+          license: MIT
+          ssh-key: unused
+      - id: nochecksum
+        continue-on-error: true
+        uses: ./scoop-bucket
+        with:
+          name: fixtool
+          tag: v9.9.9
+          description: Fixture tool for the scoop-bucket action
+          license: MIT
+          dry-run: 'true'
+      - id: emptychecksum
+        continue-on-error: true
+        uses: ./scoop-bucket
+        with:
+          name: fixtool
+          tag: v2.0.0
+          description: Fixture tool for the scoop-bucket action
+          license: MIT
+          dry-run: 'true'
+      - id: badtemplate
+        continue-on-error: true
+        uses: ./scoop-bucket
+        with:
+          name: fixtool
+          tag: v1.0.0
+          template: tests/fixtures/scoop-bucket/template-bad/fixtool.json.in
+          dry-run: 'true'
+      - id: staletemplate
+        continue-on-error: true
+        uses: ./scoop-bucket
+        with:
+          name: fixtool
+          tag: v1.0.0
+          template: tests/fixtures/scoop-bucket/template-stale/fixtool.json.in
+          dry-run: 'true'
+      - id: wrongurltemplate
+        continue-on-error: true
+        uses: ./scoop-bucket
+        with:
+          name: fixtool
+          tag: v1.0.0
+          template: tests/fixtures/scoop-bucket/template-wrongurl/fixtool.json.in
+          dry-run: 'true'
+      # Each url with its own checksum, but under the other architecture's key.
+      - id: swappedtemplate
+        continue-on-error: true
+        uses: ./scoop-bucket
+        with:
+          name: fixtool
+          tag: v1.0.0
+          template: tests/fixtures/scoop-bucket/template-swapped/fixtool.json.in
+          targets: x86_64-pc-windows-msvc aarch64-pc-windows-msvc
+          dry-run: 'true'
+      - id: nosumtemplate
+        continue-on-error: true
+        uses: ./scoop-bucket
+        with:
+          name: fixtool
+          tag: v1.0.0
+          template: tests/fixtures/scoop-bucket/template-nosum/fixtool.json.in
+          dry-run: 'true'
+      # A real run with no key renders, then refuses to push: the empty key is
+      # what keeps this step from reaching the bucket.
+      - id: nokey
+        continue-on-error: true
+        uses: ./scoop-bucket
+        with:
+          name: fixtool
+          tag: v1.0.0
+          description: Fixture tool for the scoop-bucket action
+          license: MIT
+          ssh-key: ''
+      # A real run with a key-shaped value, while the job's checksums come from
+      # the local server: the push refuses before it reaches the bucket.
+      - id: testhookpush
+        continue-on-error: true
+        uses: ./scoop-bucket
+        with:
+          name: fixtool
+          tag: v1.0.0
+          description: Fixture tool for the scoop-bucket action
+          license: MIT
+          ssh-key: '-----BEGIN OPENSSH PRIVATE KEY----- not a key'
+      # Controls: the same inputs as the refusals that fail late, with what
+      # makes them fail taken away. A network failure or a missing jq fails
+      # these too, so the refusals above cannot pass for that reason alone.
+      - id: nokeycontrol
+        continue-on-error: true
+        uses: ./scoop-bucket
+        with:
+          name: fixtool
+          tag: v1.0.0
+          description: Fixture tool for the scoop-bucket action
+          license: MIT
+          dry-run: 'true'
+      - id: templatecontrol
+        continue-on-error: true
+        uses: ./scoop-bucket
+        with:
+          name: fixtool
+          tag: v1.0.0
+          template: tests/fixtures/scoop-bucket/template/fixtool.json.in
+          dry-run: 'true'
+      # The swapped template's inputs with the entries under their own keys.
+      - id: swappedcontrol
+        continue-on-error: true
+        uses: ./scoop-bucket
+        with:
+          name: fixtool
+          tag: v1.0.0
+          template: tests/fixtures/scoop-bucket/template-all/fixtool.json.in
+          targets: x86_64-pc-windows-msvc aarch64-pc-windows-msvc
+          dry-run: 'true'
+      - name: Check each was refused
+        env:
+          NOTAG: ${{ steps.notag.outcome }}
+          NOCHECKSUM: ${{ steps.nochecksum.outcome }}
+          EMPTYCHECKSUM: ${{ steps.emptychecksum.outcome }}
+          BADTEMPLATE: ${{ steps.badtemplate.outcome }}
+          STALETEMPLATE: ${{ steps.staletemplate.outcome }}
+          WRONGURLTEMPLATE: ${{ steps.wrongurltemplate.outcome }}
+          SWAPPEDTEMPLATE: ${{ steps.swappedtemplate.outcome }}
+          NOSUMTEMPLATE: ${{ steps.nosumtemplate.outcome }}
+          NOKEY: ${{ steps.nokey.outcome }}
+          NOKEY_PUSHED: ${{ steps.nokey.outputs.pushed }}
+          TESTHOOKPUSH: ${{ steps.testhookpush.outcome }}
+          TESTHOOKPUSH_PUSHED: ${{ steps.testhookpush.outputs.pushed }}
+          NOKEYCONTROL: ${{ steps.nokeycontrol.outcome }}
+          TEMPLATECONTROL: ${{ steps.templatecontrol.outcome }}
+          SWAPPEDCONTROL: ${{ steps.swappedcontrol.outcome }}
+        run: |
+          test "$NOTAG" = failure
+          test "$NOCHECKSUM" = failure
+          test "$EMPTYCHECKSUM" = failure
+          test "$BADTEMPLATE" = failure
+          test "$STALETEMPLATE" = failure
+          test "$WRONGURLTEMPLATE" = failure
+          test "$SWAPPEDTEMPLATE" = failure
+          test "$NOSUMTEMPLATE" = failure
+          test "$NOKEY" = failure
+          test "$NOKEY_PUSHED" != true
+          test "$TESTHOOKPUSH" = failure
+          test "$TESTHOOKPUSH_PUSHED" != true
+          test "$NOKEYCONTROL" = success
+          test "$TEMPLATECONTROL" = success
+          test "$SWAPPEDCONTROL" = success
+
   # The pinned cargo-deny installed as a caller gets it: passing on a clean
   # fixture, failing on a licence its deny.toml does not allow, and refusing a
   # version that is not exact or not in install-action's manifest.
@@ -1390,6 +1703,7 @@ jobs:
       - test-alpine-apk-script
       - test-aur-bin-script
       - test-brew-tap-script
+      - test-scoop-bucket-script
       - test-check-actions-script
       - test-rust-actions-script
       - test-miri-script
@@ -1402,6 +1716,8 @@ jobs:
       - selftest-aur-bin-refusals
       - selftest-brew-tap
       - selftest-brew-tap-refusals
+      - selftest-scoop-bucket
+      - selftest-scoop-bucket-refusals
       - selftest-cargo-deny
       - selftest-cargo-audit
       - selftest-machete

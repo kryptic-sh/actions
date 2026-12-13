@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Pure checks shared by the packaging actions' lib.sh files (alpine-apk,
-# aur-bin and brew-tap), sourced so each action's tests can run them without a
-# build.
+# Pure checks shared by the packaging actions' lib.sh files, sourced so each
+# action's tests can run them without a build.
 
 # Prints the version for a vX.Y.Z tag; fails for anything else.
 version_of_tag() {
@@ -9,6 +8,44 @@ version_of_tag() {
     v?*) printf '%s\n' "${1#v}" ;;
     *) return 1 ;;
   esac
+}
+
+# Rewrites each named variable, a whitespace-separated list from an input (a
+# YAML block scalar gives newlines), as its words with one space between them
+# and none at either end, so that what is checked is what is rendered and no
+# empty word survives a later split on a space.
+#   normalize_lists <variable>...
+normalize_lists() {
+  local _nl_name
+  local -a _nl_words
+  for _nl_name in "$@"; do
+    read -r -d '' -a _nl_words <<<"${!_nl_name//$'\r'/ }" || true
+    printf -v "$_nl_name" '%s' "${_nl_words[*]}"
+  done
+}
+
+# A version written into a package file and into release URLs. No hyphen, so a
+# prerelease tag such as v1.2.3-rc1 is refused and never becomes the
+# repository's newest version.
+is_release_version() {
+  [[ "$1" =~ ^[0-9][0-9A-Za-z._+]*$ ]]
+}
+
+# The release asset name pattern: a file name with {NAME}, {VERSION} and
+# {TARGET} in it, the last two required (without them the targets, or two
+# versions, would name one file).
+is_asset_pattern() {
+  local pattern='^[A-Za-z0-9._+{}-]+$'
+  [[ "$1" =~ $pattern && "$1" == *'{VERSION}'* && "$1" == *'{TARGET}'* ]]
+}
+
+# Prints the asset name.
+#   expand_asset <pattern> <name> <version> <target>
+expand_asset() {
+  local pattern="$1"
+  pattern=${pattern//'{NAME}'/$2}
+  pattern=${pattern//'{VERSION}'/$3}
+  printf '%s\n' "${pattern//'{TARGET}'/$4}"
 }
 
 # A package or binary name, safe to write into a package file and a path.

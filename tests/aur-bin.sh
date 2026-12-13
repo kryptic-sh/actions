@@ -53,14 +53,17 @@ check_no() {
   echo "ok: $what"
 }
 
+messy=$'\n  MIT \t Apache-2.0\r\n'
+normalize_lists messy
+check_eq "a list loses its blank lines, repeats and ends" "[$messy]" "[MIT Apache-2.0]"
 check_eq "version of a tag" "$(version_of_tag v1.2.3)" 1.2.3
 check_no "a tag without v has no version" version_of_tag 1.2.3
 check_no "a bare v has no version" version_of_tag v
-check_ok "plain version" is_version 1.2.3
-check_ok "version with a plus and an underscore" is_version 1.2.3_rc1+git
-check_no "hyphenated version" is_version 1.2.3-rc1
-check_no "version with a colon" is_version 1:1.2.3
-check_no "empty version" is_version ""
+check_ok "plain version" is_release_version 1.2.3
+check_ok "version with a plus and an underscore" is_release_version 1.2.3_rc1+git
+check_no "hyphenated version" is_release_version 1.2.3-rc1
+check_no "version with a colon" is_release_version 1:1.2.3
+check_no "empty version" is_release_version ""
 check_ok "dependency" is_dependency libxkbcommon-x11
 check_ok "dependency with a constraint" is_dependency 'glibc>=2.39'
 check_no "dependency with a quote" is_dependency "a'b"
@@ -68,11 +71,11 @@ check_no "dependency with a space" is_dependency 'a b'
 check_no "dependency with a dollar" is_dependency $'a$b'
 check_ok "licence identifier" is_license_id Apache-2.0
 check_no "licence with a quote" is_license_id "MIT'"
-check_ok "default asset pattern" is_asset_pattern '{NAME}-v{VERSION}-{ARCH}-unknown-linux-gnu.tar.gz'
-check_ok "asset pattern without a name" is_asset_pattern 'buffr-{VERSION}-{ARCH}.tar.gz'
-check_no "asset pattern without an architecture" is_asset_pattern '{NAME}-v{VERSION}.tar.gz'
-check_no "asset pattern without a version" is_asset_pattern '{NAME}-{ARCH}.tar.gz'
-check_no "asset pattern with a slash" is_asset_pattern '../{NAME}-{VERSION}-{ARCH}'
+check_ok "default asset pattern" is_arch_asset_pattern '{NAME}-v{VERSION}-{ARCH}-unknown-linux-gnu.tar.gz'
+check_ok "asset pattern without a name" is_arch_asset_pattern 'buffr-{VERSION}-{ARCH}.tar.gz'
+check_no "asset pattern without an architecture" is_arch_asset_pattern '{NAME}-v{VERSION}.tar.gz'
+check_no "asset pattern without a version" is_arch_asset_pattern '{NAME}-{ARCH}.tar.gz'
+check_no "asset pattern with a slash" is_arch_asset_pattern '../{NAME}-{VERSION}-{ARCH}'
 check_ok "both architectures" is_arch_list "x86_64 aarch64"
 check_ok "aarch64 alone" is_arch_list aarch64
 check_no "no architecture" is_arch_list ""
@@ -80,7 +83,7 @@ check_no "an unknown architecture" is_arch_list "x86_64 riscv64"
 check_no "a repeated architecture" is_arch_list "x86_64 x86_64"
 check_eq "checksum for an architecture" "$(checksum_for aarch64 'x86_64=aa aarch64=bb')" bb
 check_no "no checksum for a missing architecture" checksum_for aarch64 'x86_64=aa'
-check_eq "asset name" "$(expand_asset '{NAME}-v{VERSION}-{ARCH}.tar.gz' tmxr 1.2.3 aarch64)" tmxr-v1.2.3-aarch64.tar.gz
+check_eq "asset name" "$(expand_arch_asset '{NAME}-v{VERSION}-{ARCH}.tar.gz' tmxr 1.2.3 aarch64)" tmxr-v1.2.3-aarch64.tar.gz
 
 sum=$(printf 'x' | sha256sum | cut -d' ' -f1)
 printf '%s  some-file.tar.gz\n' "$sum" >"$scratch/good.sha256"
