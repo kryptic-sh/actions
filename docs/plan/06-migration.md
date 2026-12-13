@@ -12,8 +12,11 @@ Each repo gets its own phase file in its own `docs/plan/`, and one slice that:
   from a `v*` tag;
 - restricts its `release` environment to `v*` tags (a tag deployment policy, no
   reviewers), after checking every job using it is gated on a tag ref;
-- uses the org-level secrets (`CARGO_REGISTRY_TOKEN`, `AUR_SSH_KEY`,
-  `BREW_SSH_KEY`, `SCOOP_SSH_KEY`).
+- drops `toolchain: stable` when it moves to `rust-setup`, so the repo's
+  `rust-toolchain.toml` is honoured;
+- keeps its publish secrets (`CARGO_REGISTRY_TOKEN`, `AUR_SSH_KEY`,
+  `BREW_SSH_KEY`, `SCOOP_SSH_KEY`) in its `release` environment, not at repo or
+  org level (see the backlog).
 
 Waves, in order:
 

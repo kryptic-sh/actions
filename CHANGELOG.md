@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-14
+
 ### Added
 
 - `rust-setup`: installs a Rust toolchain and caches cargo, through
@@ -26,9 +28,11 @@ and this project adheres to
   stays for later steps (and later jobs on a self-hosted runner). Inputs:
   `toolchain`, `components`, `targets`, `build-warnings`
   (`CARGO_BUILD_WARNINGS`, default `deny`; cargo 1.97 and later honour it),
-  `rustflags` (`RUSTFLAGS`, default unset), `working-directory`, `cache` and
-  `cache-key`, `cache-shared-key` and `cache-save-if` for `rust-cache`. Outputs:
-  `rustc-version` and `cargo-version`.
+  `rustflags` (`RUSTFLAGS`, default unset; a `CARGO_BUILD_WARNINGS` or
+  `RUSTFLAGS` the job already sets, or an earlier call exported, wins over both
+  inputs), `working-directory`, `cache` and `cache-key`, `cache-shared-key` and
+  `cache-save-if` for `rust-cache`. Outputs: `rustc-version` and
+  `cargo-version`.
 - `miri`: installs nightly with the `miri` component, builds Miri's sysroot and
   runs `cargo miri test`, always as `cargo +<toolchain>` so a repo's
   `rust-toolchain.toml` cannot override the channel. `tests` holds one
@@ -37,18 +41,21 @@ and this project adheres to
   empty runs it once over everything; cargo is run with no stdin, so a test that
   reads it cannot swallow the lines after its own. `miriflags` sets `MIRIFLAGS`;
   `toolchain` (default `nightly`, also when empty; it leaves a `rustup override`
-  for `working-directory` that stays for later steps), `build-warnings`,
-  `working-directory`, `cache` and `cache-key` are the other inputs. The sysroot
-  is built with `CARGO_BUILD_WARNINGS=warn`. There are no outputs.
+  for `working-directory` that stays for later steps), `build-warnings` (a
+  `CARGO_BUILD_WARNINGS` the job already sets, or an earlier `rust-setup`
+  exported, wins over it), `working-directory`, `cache` and `cache-key` are the
+  other inputs. The sysroot is built with `CARGO_BUILD_WARNINGS=warn`, whatever
+  the job sets. There are no outputs.
 - `ci-verdict`: gives one verdict on a workflow's `toJSON(needs)`, replacing the
   `CI result` and `tag-release status` jobs the repos each copy. A needed job
   passes with `success`; `failure`, `cancelled` and `skipped` fail, so a job
   skipped after an earlier failure cannot read as green. `allow-skipped` lists
   the job ids that may be skipped (or `*` for all of them) and `require-success`
   the ones that must succeed even then, such as `changes`. A name in either list
-  that is not among the needed jobs fails, and so does an empty `needs`. The
-  results are printed as a table and written to the step summary. `needs` must
-  be exactly one JSON object. The calling job still needs `if: always()`.
+  that is not among the needed jobs fails (and `*` is refused in
+  `require-success`), and so does an empty `needs`. The results are printed as a
+  table and written to the step summary. `needs` must be exactly one JSON
+  object. The calling job still needs `if: always()`.
 
 ## [0.4.0] - 2026-12-13
 
@@ -172,7 +179,8 @@ and this project adheres to
   not expanded), `token` (default `github.token`, needs contents write),
   `overwrite`, `dry-run` (print the body and file list, create nothing).
 
-[Unreleased]: https://github.com/kryptic-sh/actions/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/kryptic-sh/actions/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/kryptic-sh/actions/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/kryptic-sh/actions/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/kryptic-sh/actions/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/kryptic-sh/actions/compare/v0.1.1...v0.2.0

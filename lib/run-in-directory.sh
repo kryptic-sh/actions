@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Run a check command in the caller's working directory, for cargo-deny,
-# cargo-audit and machete.
+# Run a check command in the caller's working directory, for the check
+# actions and miri.
 #
 # Usage: run-in-directory.sh <command> [argument...]
 #   INPUT_WORKING_DIRECTORY  directory to run in (default ".")

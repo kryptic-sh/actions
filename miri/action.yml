@@ -34,7 +34,9 @@ inputs:
   build-warnings:
     description: >-
       Value for `CARGO_BUILD_WARNINGS` for the tests, as in `rust-setup`:
-      cargo 1.97 and later honour it, an older cargo ignores it. Building miri's
+      cargo 1.97 and later honour it, an older cargo ignores it. A
+      `CARGO_BUILD_WARNINGS` the job already sets, or an earlier `rust-setup`
+      exported, wins over this input. Building miri's
       sysroot always runs with `warn`, because the manifest cargo-miri generates
       for it carries a warning that `deny` would fail.
     required: false

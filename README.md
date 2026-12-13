@@ -217,7 +217,7 @@ alpine:
   permissions:
     contents: write
   steps:
-    - uses: kryptic-sh/actions/alpine-apk@v0.4.0
+    - uses: kryptic-sh/actions/alpine-apk@v0.5.0
       with:
         description: A tmux-style terminal multiplexer
         license: MIT
@@ -278,9 +278,9 @@ deps:
     - uses: actions/checkout@<sha> # vX.Y.Z
       with:
         persist-credentials: false
-    - uses: kryptic-sh/actions/cargo-deny@v0.4.0
-    - uses: kryptic-sh/actions/cargo-audit@v0.4.0
-    - uses: kryptic-sh/actions/machete@v0.4.0
+    - uses: kryptic-sh/actions/cargo-deny@v0.5.0
+    - uses: kryptic-sh/actions/cargo-audit@v0.5.0
+    - uses: kryptic-sh/actions/machete@v0.5.0
 ```
 
 The check actions and `miri` call the scripts in `lib/` through a relative path,
@@ -411,7 +411,10 @@ sysroot with `cargo miri setup`, and runs `cargo miri test`.
   `-Zmiri-deterministic-floats`. Empty leaves the job's own `MIRIFLAGS`.
 - **Warnings.** The sysroot is built with `CARGO_BUILD_WARNINGS=warn` because
   the manifest `cargo miri setup` generates carries a warning that `deny` would
-  fail; the tests run with `build-warnings`, `deny` by default.
+  fail; the tests run with `build-warnings`, `deny` by default. A
+  `CARGO_BUILD_WARNINGS` the job already sets, or an earlier `rust-setup`
+  exported, wins over `build-warnings` for the tests; the sysroot build is
+  unaffected.
 - Miri is slow, so it belongs in a scheduled or path-scoped job with a generous
   `timeout-minutes`, not on every push.
 
@@ -488,7 +491,7 @@ ci-result:
   `needs`.
 - **Names are checked.** A name in `allow-skipped` or `require-success` that is
   not in `needs` fails the run, so a renamed job cannot leave a stale exception
-  behind. An empty `needs` fails too.
+  behind, and `*` is refused in `require-success`. An empty `needs` fails too.
 - **The table** of jobs, results and verdicts is printed in the log and written
   to the job's step summary.
 - It does not check that `needs` lists every job of the workflow, or that a
@@ -521,12 +524,12 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@<sha> # vX.Y.Z
-      - uses: kryptic-sh/actions/github-release@v0.4.0
+      - uses: kryptic-sh/actions/github-release@v0.5.0
         with:
           files: |
             dist/*.tar.gz
             dist/SHA256SUMS
-      - uses: kryptic-sh/actions/crates-publish@v0.4.0
+      - uses: kryptic-sh/actions/crates-publish@v0.5.0
         with:
           token: ${{ secrets.CARGO_REGISTRY_TOKEN }}
 ```
@@ -548,7 +551,7 @@ rehearse-release:
     contents: read
   steps:
     - uses: actions/checkout@<sha> # vX.Y.Z
-    - uses: kryptic-sh/actions/crates-publish@v0.4.0
+    - uses: kryptic-sh/actions/crates-publish@v0.5.0
       with:
         dry-run: 'true'
 ```

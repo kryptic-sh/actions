@@ -6,17 +6,18 @@ item ships, delete it here rather than marking it done (`CHANGELOG.md` and
 
 ## Next up (left at the 2026-12-13 wrap-up)
 
-- **Migration wave 0 (plan 06):** hjkl is migrated (6fce91f) but its
-  `rehearse-release` does not dry-run `alpine-apk` yet, unlike hodl and inbx;
-  add the stub-tarball dry run, prerelease guard and workflow-level `APK_*` env
-  as in hodl. hodl (21c9953) and inbx (5413dfd) are migrated; both have a red
-  `cargo-deny` from new advisories (see their backlogs). sqeel is parked on
-  `wip-shared-actions` in its repo. infr was told about v0.2.0 and v0.3.0; tell
-  it about each later tag.
+- **Migration wave 0 (plan 06):** hjkl, hodl, inbx and sqeel are migrated, and
+  none has released through the shared actions yet. inbx is red on
+  RUSTSEC-2026-0620 (`pgp` blocks curve25519-dalek 5; see inbx's own backlog).
+  hjkl, hodl and inbx pin v0.3.0 and sqeel v0.4.0; move them to v0.5.0 through
+  Dependabot or by hand. infr knows through v0.4.0; tell it about v0.5.0 and
+  each later tag.
 - **sqeel: move its crates to `version.workspace = true`.** Decided by the owner
   (it avoids unbumped-crate publishes entirely, at the cost of changing
-  sqeel-config's and the other libraries' version numbers). To be done in sqeel
-  alongside its migration onto v0.4.0.
+  sqeel-config's and the other libraries' version numbers). Still open: sqeel
+  migrated without it (sqeel-config is still 0.4.0 and sqeel-core 0.6.0 on its
+  main). Do it in the bump commit of sqeel's next cut, which publishes all its
+  crates.
 - **Publish secrets move into each repo's `release` environment.** Decided by
   the owner: repo- and org-level secrets reach every job, and the environment's
   `v*` tag policy only decides which jobs count as deployments, so only
@@ -179,3 +180,6 @@ item ships, delete it here rather than marking it done (`CHANGELOG.md` and
   `rustup show active-toolchain` resolved, which always syncs the channel. No
   parser is needed; the cost is one more rustup call for an exact version, which
   is expected to be a cheap no-op and has not been timed.
+- **fmt, clippy and the test runs stay in each repo.** Declined as shared
+  actions (plan 05's decision): their flags differ from repo to repo and each
+  step is a line, so an action would only add indirection.
