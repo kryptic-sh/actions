@@ -8,6 +8,22 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- `cargo-deny`, `cargo-audit` and `machete`: each installs one cargo tool at an
+  exact version and runs it against the caller's repository with the repo's own
+  configuration (`deny.toml`, `.cargo/audit.toml`,
+  `[package.metadata.cargo-machete]`). The prebuilt binary comes from
+  `taiki-e/install-action`, pinned by sha and checksum-verified, with
+  `fallback: none` so a version missing from its manifest fails instead of being
+  fetched unchecked; nothing is cached. `version` defaults to the pin in each
+  `action.yml` (cargo-deny 0.22.3, cargo-audit 0.23.0 and cargo-machete 0.10.1
+  at this release) and must be `MAJOR.MINOR.PATCH`, so `latest`, a partial
+  version or a list fails before installing. `working-directory` (default `.`)
+  says where to run. `cargo-deny` runs `cargo deny --all-features check`,
+  `cargo-audit` runs `cargo audit`, and `machete` runs `cargo machete`. The
+  caller installs Rust, as for `crates-publish`. There are no outputs.
+
 ## [0.2.0] - 2026-12-13
 
 ### Added

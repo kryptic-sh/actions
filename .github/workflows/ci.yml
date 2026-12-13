@@ -43,7 +43,7 @@ jobs:
       - name: Check every script
         run:
           shellcheck alpine-apk/*.sh crates-publish/*.sh github-release/*.sh
-          tests/*.sh tests/fixtures/alpine-apk/*.sh
+          lib/*.sh tests/*.sh tests/fixtures/alpine-apk/*.sh
           tests/fixtures/alpine-apk/fixtool
           tests/fixtures/alpine-apk/fixtool-extra
 
@@ -83,6 +83,18 @@ jobs:
         with:
           persist-credentials: false
       - run: tests/alpine-apk.sh
+
+  # The helpers cargo-deny, cargo-audit and machete share, and the version
+  # each action pins. The tools themselves run in the self-tests below.
+  test-check-actions-script:
+    name: test check-actions helpers
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: tests/check-actions.sh
 
   # The actions themselves, as a caller runs them, in dry-run mode. crates.io
   # is queried read-only.
@@ -299,6 +311,212 @@ jobs:
           test "$BADTEMPLATE" = failure
           test "$NOTAG" = failure
 
+  # The pinned cargo-deny installed as a caller gets it: passing on a clean
+  # fixture, failing on a licence its deny.toml does not allow, and refusing a
+  # version that is not exact or not in install-action's manifest.
+  selftest-cargo-deny:
+    name: self-test cargo-deny
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: good
+        uses: ./cargo-deny
+        with:
+          working-directory: tests/fixtures/checks/deny-good
+      - id: bad
+        continue-on-error: true
+        uses: ./cargo-deny
+        with:
+          working-directory: tests/fixtures/checks/deny-bad
+      - id: unpinned
+        continue-on-error: true
+        uses: ./cargo-deny
+        with:
+          version: latest
+          working-directory: tests/fixtures/checks/deny-good
+      # With the default fallback, install-action installs cargo-binstall
+      # before trying the tool, so its absence afterwards shows the fallback
+      # did not run, and not only that the install failed. It must be absent
+      # before as well, or the second check proves nothing.
+      - name: Check cargo-binstall is not installed yet
+        run: '! command -v cargo-binstall'
+      # Exact in form, but not in install-action's manifest: with
+      # `fallback: none` it must fail, not install from somewhere unchecked.
+      - id: notinmanifest
+        continue-on-error: true
+        uses: ./cargo-deny
+        with:
+          version: 0.0.1
+          working-directory: tests/fixtures/checks/deny-good
+      - name: Check no fallback installed cargo-binstall
+        run: '! command -v cargo-binstall'
+      - name: Check the default version is the one installed
+        run: |
+          want=$(sed -n "/^  version:/,/^  [a-z-]*:\$/ s/^    default: '\(.*\)'\$/\1/p" cargo-deny/action.yml)
+          test -n "$want"
+          cargo deny --version | tr ' ' '\n' | grep -Fx -- "$want"
+      # The tool installed above, on the same fixtures: the bad one must fail
+      # for its reason, so a failed install or a network outage is not
+      # mistaken for a finding.
+      - name: Check why the bad fixture failed
+        run: tests/check-fixtures.sh deny
+      - name: Check the clean fixture passed and the others were refused
+        env:
+          GOOD: ${{ steps.good.outcome }}
+          BAD: ${{ steps.bad.outcome }}
+          UNPINNED: ${{ steps.unpinned.outcome }}
+          NOTINMANIFEST: ${{ steps.notinmanifest.outcome }}
+        run: |
+          test "$GOOD" = success
+          test "$BAD" = failure
+          test "$UNPINNED" = failure
+          test "$NOTINMANIFEST" = failure
+
+  # The pinned cargo-audit installed as a caller gets it: passing on a clean
+  # fixture, failing on a lockfile pinning a crate with a RustSec advisory, and
+  # refusing a version that is not exact or not in install-action's manifest.
+  selftest-cargo-audit:
+    name: self-test cargo-audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The vulnerable lockfile is committed under another name so that
+      # dependency scanners do not read it as this repository's own.
+      - name: Put the vulnerable lockfile in place
+        run: |
+          cp tests/fixtures/checks/audit-bad/Cargo.lock.fixture \
+            tests/fixtures/checks/audit-bad/Cargo.lock
+      - id: good
+        uses: ./cargo-audit
+        with:
+          working-directory: tests/fixtures/checks/audit-good
+      - id: bad
+        continue-on-error: true
+        uses: ./cargo-audit
+        with:
+          working-directory: tests/fixtures/checks/audit-bad
+      - id: unpinned
+        continue-on-error: true
+        uses: ./cargo-audit
+        with:
+          version: latest
+          working-directory: tests/fixtures/checks/audit-good
+      # With the default fallback, install-action installs cargo-binstall
+      # before trying the tool, so its absence afterwards shows the fallback
+      # did not run, and not only that the install failed. It must be absent
+      # before as well, or the second check proves nothing.
+      - name: Check cargo-binstall is not installed yet
+        run: '! command -v cargo-binstall'
+      # Exact in form, but not in install-action's manifest: with
+      # `fallback: none` it must fail, not install from somewhere unchecked.
+      - id: notinmanifest
+        continue-on-error: true
+        uses: ./cargo-audit
+        with:
+          version: 0.0.1
+          working-directory: tests/fixtures/checks/audit-good
+      - name: Check no fallback installed cargo-binstall
+        run: '! command -v cargo-binstall'
+      - name: Check the default version is the one installed
+        run: |
+          want=$(sed -n "/^  version:/,/^  [a-z-]*:\$/ s/^    default: '\(.*\)'\$/\1/p" cargo-audit/action.yml)
+          test -n "$want"
+          cargo audit --version | tr ' ' '\n' | grep -Fx -- "$want"
+      # The tool installed above, on the same fixtures: the bad one must fail
+      # for its reason, so a failed install or a network outage is not
+      # mistaken for a finding.
+      - name: Check why the bad fixture failed
+        run: tests/check-fixtures.sh audit
+      - name: Check the clean fixture passed and the others were refused
+        env:
+          GOOD: ${{ steps.good.outcome }}
+          BAD: ${{ steps.bad.outcome }}
+          UNPINNED: ${{ steps.unpinned.outcome }}
+          NOTINMANIFEST: ${{ steps.notinmanifest.outcome }}
+        run: |
+          test "$GOOD" = success
+          test "$BAD" = failure
+          test "$UNPINNED" = failure
+          test "$NOTINMANIFEST" = failure
+
+  # The pinned cargo-machete installed as a caller gets it: passing on a clean
+  # fixture and on one whose ignore list covers its unused dependency, failing
+  # on an unused dependency, and refusing a version that is not exact or not in
+  # install-action's manifest.
+  selftest-machete:
+    name: self-test machete
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: good
+        uses: ./machete
+        with:
+          working-directory: tests/fixtures/checks/machete-good
+      # The repo's own `[package.metadata.cargo-machete]` ignore list is read.
+      - id: ignored
+        uses: ./machete
+        with:
+          working-directory: tests/fixtures/checks/machete-ignored
+      - id: bad
+        continue-on-error: true
+        uses: ./machete
+        with:
+          working-directory: tests/fixtures/checks/machete-bad
+      - id: unpinned
+        continue-on-error: true
+        uses: ./machete
+        with:
+          version: latest
+          working-directory: tests/fixtures/checks/machete-good
+      # With the default fallback, install-action installs cargo-binstall
+      # before trying the tool, so its absence afterwards shows the fallback
+      # did not run, and not only that the install failed. It must be absent
+      # before as well, or the second check proves nothing.
+      - name: Check cargo-binstall is not installed yet
+        run: '! command -v cargo-binstall'
+      # Exact in form, but not in install-action's manifest: with
+      # `fallback: none` it must fail, not install from somewhere unchecked.
+      - id: notinmanifest
+        continue-on-error: true
+        uses: ./machete
+        with:
+          version: 0.0.1
+          working-directory: tests/fixtures/checks/machete-good
+      - name: Check no fallback installed cargo-binstall
+        run: '! command -v cargo-binstall'
+      - name: Check the default version is the one installed
+        run: |
+          want=$(sed -n "/^  version:/,/^  [a-z-]*:\$/ s/^    default: '\(.*\)'\$/\1/p" machete/action.yml)
+          test -n "$want"
+          cargo machete --version | tr ' ' '\n' | grep -Fx -- "$want"
+      # The tool installed above, on the same fixtures: the bad one must fail
+      # for its reason, so a failed install or a network outage is not
+      # mistaken for a finding.
+      - name: Check why the bad fixture failed
+        run: tests/check-fixtures.sh machete
+      - name: Check the clean fixture passed and the others were refused
+        env:
+          GOOD: ${{ steps.good.outcome }}
+          IGNORED: ${{ steps.ignored.outcome }}
+          BAD: ${{ steps.bad.outcome }}
+          UNPINNED: ${{ steps.unpinned.outcome }}
+          NOTINMANIFEST: ${{ steps.notinmanifest.outcome }}
+        run: |
+          test "$GOOD" = success
+          test "$IGNORED" = success
+          test "$BAD" = failure
+          test "$UNPINNED" = failure
+          test "$NOTINMANIFEST" = failure
+
   ci-result:
     name: CI result
     needs:
@@ -307,10 +525,14 @@ jobs:
       - test-crates-publish-script
       - test-github-release-script
       - test-alpine-apk-script
+      - test-check-actions-script
       - selftest-crates-publish
       - selftest-github-release
       - selftest-alpine-apk
       - selftest-alpine-apk-refusals
+      - selftest-cargo-deny
+      - selftest-cargo-audit
+      - selftest-machete
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

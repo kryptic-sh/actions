@@ -1,0 +1,41 @@
+name: cargo-deny
+description: >-
+  Run cargo-deny's advisories, bans, licenses and sources checks against the
+  caller's deny.toml, with a pinned cargo-deny installed from a prebuilt binary.
+author: kryptic-sh
+
+inputs:
+  version:
+    description: >-
+      Exact cargo-deny version to install, MAJOR.MINOR.PATCH. The prebuilt
+      binary is installed by taiki-e/install-action, which checks it against the
+      checksum in its manifest.
+    required: false
+    default: '0.22.3'
+  working-directory:
+    description: Directory to run in.
+    required: false
+    default: '.'
+
+runs:
+  using: composite
+  steps:
+    # Checked before anything is installed: install-action treats `latest`
+    # and partial versions as requests for the newest release.
+    - id: pin
+      shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+      run: bash "${{ github.action_path }}/../lib/pinned-version.sh" cargo-deny
+    # `fallback: none`: for a version missing from install-action's manifest
+    # its default is cargo-binstall, which has no manifest checksum to check
+    # the download against.
+    - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+      with:
+        tool: ${{ steps.pin.outputs.tool }}
+        fallback: none
+    - shell: bash
+      env:
+        INPUT_WORKING_DIRECTORY: ${{ inputs.working-directory }}
+      run: bash "${{ github.action_path }}/../lib/run-in-directory.sh" cargo deny
+        --all-features check

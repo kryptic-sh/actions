@@ -9,6 +9,9 @@ is one directory at the repo root, so a caller writes
 | [`crates-publish`](#crates-publish) | Publishes a Cargo workspace to crates.io in dependency order, safe to re-run. |
 | [`github-release`](#github-release) | Creates a GitHub release whose body is the changelog's section for the tag.   |
 | [`alpine-apk`](#alpine-apk)         | Builds an Alpine `.apk` from a release's musl tarball and uploads it.         |
+| [`cargo-deny`](#cargo-deny)         | Runs a pinned cargo-deny against the repo's `deny.toml`.                      |
+| [`cargo-audit`](#cargo-audit)       | Runs a pinned cargo-audit over the repo's `Cargo.lock`.                       |
+| [`machete`](#machete)               | Runs a pinned cargo-machete to find unused dependencies.                      |
 
 ## Using an action
 
@@ -24,8 +27,8 @@ is one directory at the repo root, so a caller writes
   `date` and `sed -i` and bash 4 features. `crates-publish` also needs cargo
   1.90 or later, which packages and publishes several `-p` crates at once.
 - The caller checks out the repository and installs the toolchain (Rust for
-  `crates-publish`); the actions do neither. `gh`, `jq` and `curl` come with
-  GitHub's runners.
+  `crates-publish`, `cargo-deny`, `cargo-audit` and `machete`); the actions do
+  neither. `gh`, `jq` and `curl` come with GitHub's runners.
 
 ## crates-publish
 
@@ -193,6 +196,66 @@ alpine:
         man: 'true'
 ```
 
+## cargo-deny, cargo-audit and machete
+
+Three small actions that install one cargo tool at an exact version and run it
+with the repository's own configuration. The caller checks out the repository
+and has `cargo` on `PATH` (a runner's preinstalled Rust does); the actions
+install no toolchain.
+
+- **Pinned install.** The tool's prebuilt binary is installed by
+  `taiki-e/install-action`, itself pinned by commit sha in each `action.yml`,
+  which checks the download against the checksum in its own manifest. This is
+  what infr's and crcbl's workflows do; it takes seconds where `cargo install`
+  compiles for minutes. The version is an input whose default, in the action's
+  `action.yml`, is the one the action was tested with. It must be exact
+  (`1.2.3`): `latest`, a partial version such as `0.22` and a list are refused
+  before anything is installed, because install-action reads each of them as
+  "whatever is newest". A version that is exact but missing from
+  install-action's manifest fails too (`fallback: none`) rather than being
+  fetched with no checksum to check it against. Nothing is cached: the binary is
+  downloaded and verified on every run.
+- **The repo's own configuration**: `deny.toml` for `cargo-deny`,
+  `.cargo/audit.toml` (and any `ignore` list in it) for `cargo-audit`, and
+  `[package.metadata.cargo-machete]` in each `Cargo.toml` for `machete`. Nothing
+  is passed on a command line, so a repo's ignores live in its tree.
+- **`cargo-deny`** runs `cargo deny --all-features check`: every check, as the
+  org's CI jobs do. It fetches the RustSec advisory database as it runs, so a
+  quiet repository meets a new advisory on a scheduled run.
+- **`cargo-audit`** runs `cargo audit` over the `Cargo.lock` in the working
+  directory, fetching the advisory database as it runs. It fails only on a
+  vulnerability: an unmaintained or yanked crate is a warning, and `cargo-deny`
+  is where those are judged. A second lockfile, such as a fuzz crate's, is a
+  second step with its directory as `working-directory`.
+- **`machete`** runs `cargo machete`, which reads manifests and sources without
+  building anything, and fails on a dependency nothing uses.
+
+Each takes the same two inputs and has no outputs.
+
+### Inputs
+
+| Input               | Default                       | Meaning                                                                         |
+| ------------------- | ----------------------------- | ------------------------------------------------------------------------------- |
+| `version`           | see the action's `action.yml` | Exact tool version, `MAJOR.MINOR.PATCH`. Anything else fails before installing. |
+| `working-directory` | `.`                           | Directory to run in: the workspace root, or a crate with its own lockfile.      |
+
+```yaml
+deps:
+  runs-on: ubuntu-latest
+  timeout-minutes: 15
+  steps:
+    - uses: actions/checkout@<sha> # vX.Y.Z
+      with:
+        persist-credentials: false
+    - uses: kryptic-sh/actions/cargo-deny@v0.3.0
+    - uses: kryptic-sh/actions/cargo-audit@v0.3.0
+    - uses: kryptic-sh/actions/machete@v0.3.0
+```
+
+The three actions call the scripts in `lib/` through a relative path, so a
+caller must use the repository at one ref, as
+`uses: kryptic-sh/actions/<name>@<tag>` does.
+
 ## Example: a library repo's release job
 
 ```yaml
@@ -247,13 +310,20 @@ to be cut (it must have a `## [X.Y.Z]` section) with `dry-run: 'true'`.
 action: its script against a local crates.io stand-in
 (`tests/crates-publish.sh`), the changelog fixtures (`tests/github-release.sh`)
 or a fixture tarball built and installed in Alpine (`tests/alpine-apk.sh`), and
-the action itself in dry-run mode against `tests/fixtures/`. The test scripts
-run locally too (`tests/alpine-apk.sh` needs docker and network):
+the action itself in dry-run mode against `tests/fixtures/`. The check actions
+run on fixtures that pass and fixtures that fail (`tests/fixtures/checks/`: a
+disallowed licence, a lockfile pinning a crate with a RustSec advisory, an
+unused dependency), and a version that is not exact must be refused. The test
+scripts run locally too (`tests/alpine-apk.sh` needs docker and network;
+`tests/check-fixtures.sh [deny|audit|machete]` needs those tools on `PATH`, and
+network for the advisory database):
 
 ```sh
 tests/crates-publish.sh
 tests/github-release.sh
 tests/alpine-apk.sh
+tests/check-actions.sh
+tests/check-fixtures.sh
 ```
 
 The plan and open decisions are in [`docs/plan/`](docs/plan/00-index.md) and
