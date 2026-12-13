@@ -8,6 +8,7 @@ is one directory at the repo root, so a caller writes
 | ----------------------------------- | ----------------------------------------------------------------------------- |
 | [`crates-publish`](#crates-publish) | Publishes a Cargo workspace to crates.io in dependency order, safe to re-run. |
 | [`github-release`](#github-release) | Creates a GitHub release whose body is the changelog's section for the tag.   |
+| [`alpine-apk`](#alpine-apk)         | Builds an Alpine `.apk` from a release's musl tarball and uploads it.         |
 
 ## Using an action
 
@@ -105,6 +106,93 @@ fails. A dry run skips that check.
 
 There are no outputs.
 
+## alpine-apk
+
+Builds an x86_64 Alpine package from a release's
+`<name>-v<version>-x86_64-unknown-linux-musl.tar.gz` (the binaries, `LICENSE`
+and `README.md` at its top level), and uploads the `.apk` and its `.sha256` to
+the tag's release. The caller's job is a plain `ubuntu-latest` job with no
+`container:`: the action runs Alpine itself with `docker run`, from an image
+pinned by digest in `alpine-apk/action.yml` (the `image` input's default, the
+only place it is set, with the Alpine and abuild versions it holds). The abuild
+keys and the built package are found by search, not assumed, so abuild 3.17 and
+3.18 both work.
+
+- **Generated APKBUILD** (the default): from `name`, `version`, `description`,
+  `url`, `license`, `binaries`, `depends`, `completions` and `man`. It installs
+  each binary in `/usr/bin`, `LICENSE` and `README.md`, and optionally
+  `<name> --completions bash|zsh|fish` output as the three completion files and
+  `<name> --man` output as `man1/<name>.1.gz`. Release binaries are prebuilt, so
+  it sets `options="!check !strip"`.
+- **`template`**: a repo's own `APKBUILD.in`, with `{VERSION}` and
+  `{SHA512_X86_64}` filled in from the version and the tarball. Any other
+  `{PLACEHOLDER}` fails the action. Regular files beside the template (an
+  `install=` script, say) are copied beside the APKBUILD. Its `source=` must
+  name the asset as above: the action puts the tarball in abuild's distfile
+  cache under that name, so nothing is fetched while building.
+- **Real run**: downloads the asset from the tag's release with `curl -fsSL`,
+  builds, and uploads with `gh release upload --clobber`, so the release must
+  exist (run `github-release` first) and a re-run replaces the files. A tag that
+  does not start with `v` fails, as does a `version` that is not the tag without
+  its `v`.
+- **Dry run**: builds from the `tarball` input and uploads nothing. The package
+  is left in the working directory, as in a real run.
+
+### Inputs
+
+| Input         | Default               | Meaning                                                                                                                                                                                   |
+| ------------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`        | the repository's name | Package name: lower-case letters, digits, `.`, `_`, `+`, `-`.                                                                                                                             |
+| `version`     | the tag without its v | Package version: digits and letters with `.` and `_`, no hyphen (a `v1.2.3-rc1` tag is refused).                                                                                          |
+| `tag`         | `github.ref_name`     | The release tag, `vX.Y.Z`.                                                                                                                                                                |
+| `description` | `''`                  | One-line description. Required unless `template` is set.                                                                                                                                  |
+| `url`         | the repository's URL  | Package homepage.                                                                                                                                                                         |
+| `license`     | `''`                  | SPDX licence expression. Required unless `template` is set.                                                                                                                               |
+| `binaries`    | the package name      | Whitespace-separated binaries in the tarball to install in `/usr/bin`.                                                                                                                    |
+| `depends`     | `''`                  | Whitespace-separated Alpine package names needed at run time, such as libraries the binary loads with `dlopen`. Bare names only: no `so:` or `cmd:` dependencies, no version constraints. |
+| `completions` | `false`               | Install bash, zsh and fish completions from `<name> --completions <shell>`.                                                                                                               |
+| `man`         | `false`               | Install the man page from `<name> --man`.                                                                                                                                                 |
+| `template`    | `''`                  | Path of an `APKBUILD.in` to use instead of generating one.                                                                                                                                |
+| `token`       | `github.token`        | Token for `gh`; the job needs `contents: write`.                                                                                                                                          |
+| `image`       | see `action.yml`      | Alpine image to build in, pinned by digest.                                                                                                                                               |
+| `dry-run`     | `false`               | Build from `tarball` and upload nothing.                                                                                                                                                  |
+| `tarball`     | `''`                  | Dry run only: the local tarball to build from, in place of the release asset.                                                                                                             |
+
+Two pitfalls when calling it:
+
+- **Pass `tag` when the job can run on a branch.** It defaults to
+  `github.ref_name`, which on a `workflow_dispatch` is a branch name, and a real
+  run refuses it. A job that dispatches must pass the tag explicitly.
+- **Guard against prerelease tags.** A hyphenated tag such as `v1.2.3-rc1` fails
+  with "is not an apk version": a package version cannot hold a hyphen. Give the
+  job an `if:` that skips them, for example
+  `if: ${{ !contains(github.ref_name, '-') }}`. A skipped job reports `skipped`,
+  so a verdict job that requires every result to be `success` must allow that
+  one.
+
+### Outputs
+
+| Output   | Meaning                                                      |
+| -------- | ------------------------------------------------------------ |
+| `apk`    | Absolute path of the built `.apk`, in the working directory. |
+| `sha256` | SHA-256 of the `.apk`, as written to its `.sha256` file.     |
+| `image`  | The image the package was built in.                          |
+
+```yaml
+alpine:
+  needs: [publish-github-release]
+  runs-on: ubuntu-latest
+  permissions:
+    contents: write
+  steps:
+    - uses: kryptic-sh/actions/alpine-apk@vX.Y.Z
+      with:
+        description: A tmux-style terminal multiplexer
+        license: MIT
+        completions: 'true'
+        man: 'true'
+```
+
 ## Example: a library repo's release job
 
 ```yaml
@@ -157,13 +245,15 @@ to be cut (it must have a `## [X.Y.Z]` section) with `dry-run: 'true'`.
 
 `.github/workflows/ci.yml` runs actionlint and shellcheck, then tests each
 action: its script against a local crates.io stand-in
-(`tests/crates-publish.sh`) or the changelog fixtures
-(`tests/github-release.sh`), and the action itself in dry-run mode against
-`tests/fixtures/`. Both test scripts run locally too:
+(`tests/crates-publish.sh`), the changelog fixtures (`tests/github-release.sh`)
+or a fixture tarball built and installed in Alpine (`tests/alpine-apk.sh`), and
+the action itself in dry-run mode against `tests/fixtures/`. The test scripts
+run locally too (`tests/alpine-apk.sh` needs docker and network):
 
 ```sh
 tests/crates-publish.sh
 tests/github-release.sh
+tests/alpine-apk.sh
 ```
 
 The plan and open decisions are in [`docs/plan/`](docs/plan/00-index.md) and

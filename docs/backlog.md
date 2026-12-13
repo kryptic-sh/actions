@@ -55,3 +55,20 @@ item ships, delete it here rather than marking it done (`CHANGELOG.md` and
   leaf-published case (`core` rehearsed, `app` left out) only; the dependent
   case rests on cargo resolving the crate from crates.io, which is unverified
   here.
+
+- **`alpine-apk`'s real path is unverified end to end.** `gh release upload` is
+  exercised only against a shim that records its arguments, and the download
+  only against a `curl` shim serving the fixture; a real release exercises both,
+  as for `github-release`.
+- **`alpine-apk` was run locally under rootless podman, not Docker.** `docker`
+  here is podman, where the container's root is the invoking user. The `/out`
+  directory is made world-writable so a root-owned file written by a real Docker
+  daemon can still be removed by the runner user; that path is unverified until
+  CI runs it.
+- **`alpine-apk` generated APKBUILDs drop the `# Maintainer:` header** and the
+  explanatory comments the repos' templates carry. abuild builds without them;
+  decide whether a `maintainer` input is wanted when the repos migrate.
+- **`alpine-apk` does not cover grft's post-install script without a template.**
+  grft needs `template` (its `install=` script is copied from beside the
+  template); no generated-mode input exists for it, on purpose, as one repo does
+  not justify an input.

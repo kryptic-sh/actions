@@ -41,7 +41,11 @@ jobs:
         with:
           persist-credentials: false
       - name: Check every script
-        run: shellcheck crates-publish/*.sh github-release/*.sh tests/*.sh
+        run:
+          shellcheck alpine-apk/*.sh crates-publish/*.sh github-release/*.sh
+          tests/*.sh tests/fixtures/alpine-apk/*.sh
+          tests/fixtures/alpine-apk/fixtool
+          tests/fixtures/alpine-apk/fixtool-extra
 
   # The script's own logic against a local crates.io stand-in: ordering,
   # checksums, the 429 timestamp and the re-run.
@@ -67,6 +71,18 @@ jobs:
         with:
           persist-credentials: false
       - run: tests/github-release.sh
+
+  # Builds and installs the fixture package on two Alpine versions, from a
+  # generated and from a template APKBUILD, and uploads against a `gh` shim.
+  test-alpine-apk-script:
+    name: test alpine-apk script
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: tests/alpine-apk.sh
 
   # The actions themselves, as a caller runs them, in dry-run mode. crates.io
   # is queried read-only.
@@ -162,6 +178,127 @@ jobs:
           test "$EMPTY" = failure
           test "$NOTAG" = failure
 
+  # The action as a caller runs it, in dry-run mode: the default image, and the
+  # older Alpine with abuild 3.17, each from a generated and a template APKBUILD.
+  selftest-alpine-apk:
+    name: self-test alpine-apk (${{ matrix.label }}, ${{ matrix.mode }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        label: [default, old]
+        mode: [generated, template]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Make the fixture tarball
+        run:
+          tests/fixtures/alpine-apk/make-tarball.sh
+          "$RUNNER_TEMP/fixtool.tar.gz"
+      # The default leg builds in the action's own default image.
+      - id: default
+        name: Read the action's default image
+        run: |
+          image=$(sed -n 's/^    default: \(alpine:[^ ]*@sha256:[0-9a-f]*\)$/\1/p' alpine-apk/action.yml)
+          test -n "$image"
+          echo "image=$image" >>"$GITHUB_OUTPUT"
+          old=$(cat tests/fixtures/alpine-apk/old-image)
+          test -n "$old"
+          echo "old=$old" >>"$GITHUB_OUTPUT"
+      - id: generated
+        if: matrix.mode == 'generated'
+        uses: ./alpine-apk
+        with:
+          name: fixtool
+          tag: v1.0.0
+          description: The alpine-apk action's fixture
+          license: MIT
+          binaries: fixtool fixtool-extra
+          depends: tzdata
+          completions: 'true'
+          man: 'true'
+          image:
+            ${{ matrix.label == 'old' && steps.default.outputs.old ||
+            steps.default.outputs.image }}
+          dry-run: 'true'
+          tarball: ${{ runner.temp }}/fixtool.tar.gz
+      - id: template
+        if: matrix.mode == 'template'
+        uses: ./alpine-apk
+        with:
+          name: fixtool
+          tag: v1.0.0
+          template: tests/fixtures/alpine-apk/template/APKBUILD.in
+          image:
+            ${{ matrix.label == 'old' && steps.default.outputs.old ||
+            steps.default.outputs.image }}
+          dry-run: 'true'
+          tarball: ${{ runner.temp }}/fixtool.tar.gz
+      - name: Install the package in Alpine
+        env:
+          APK: ${{ steps.generated.outputs.apk || steps.template.outputs.apk }}
+          SHA256:
+            ${{ steps.generated.outputs.sha256 || steps.template.outputs.sha256
+            }}
+          IMAGE:
+            ${{ steps.generated.outputs.image || steps.template.outputs.image }}
+          MODE: ${{ matrix.mode }}
+        run: |
+          echo "$SHA256  $APK" | sha256sum -c -
+          tests/alpine-apk-verify.sh "$IMAGE" "$APK" "$MODE"
+
+  selftest-alpine-apk-refusals:
+    name: self-test alpine-apk refusals
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Make the fixture tarball
+        run:
+          tests/fixtures/alpine-apk/make-tarball.sh
+          "$RUNNER_TEMP/fixtool.tar.gz"
+      - id: notarball
+        continue-on-error: true
+        uses: ./alpine-apk
+        with:
+          name: fixtool
+          tag: v1.0.0
+          description: fixture
+          license: MIT
+          dry-run: 'true'
+          tarball: ${{ runner.temp }}/missing.tar.gz
+      - id: badtemplate
+        continue-on-error: true
+        uses: ./alpine-apk
+        with:
+          name: fixtool
+          tag: v1.0.0
+          template: tests/fixtures/alpine-apk/template-bad/APKBUILD.in
+          dry-run: 'true'
+          tarball: ${{ runner.temp }}/fixtool.tar.gz
+      - id: notag
+        continue-on-error: true
+        uses: ./alpine-apk
+        with:
+          name: fixtool
+          tag: '1.0.0'
+          description: fixture
+          license: MIT
+          token: unused
+      - name: Check each was refused
+        env:
+          NOTARBALL: ${{ steps.notarball.outcome }}
+          BADTEMPLATE: ${{ steps.badtemplate.outcome }}
+          NOTAG: ${{ steps.notag.outcome }}
+        run: |
+          test "$NOTARBALL" = failure
+          test "$BADTEMPLATE" = failure
+          test "$NOTAG" = failure
+
   ci-result:
     name: CI result
     needs:
@@ -169,8 +306,11 @@ jobs:
       - shellcheck
       - test-crates-publish-script
       - test-github-release-script
+      - test-alpine-apk-script
       - selftest-crates-publish
       - selftest-github-release
+      - selftest-alpine-apk
+      - selftest-alpine-apk-refusals
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

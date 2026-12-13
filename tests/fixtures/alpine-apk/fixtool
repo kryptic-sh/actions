@@ -1,0 +1,7 @@
+#!/bin/sh
+# A stand-in for a release binary: it answers the flags the real ones do.
+case "${1:-}" in
+  --completions) echo "complete fixtool ${2:-}" ;;
+  --man) printf '.TH FIXTOOL 1\n.SH NAME\nfixtool\n' ;;
+  *) echo "fixtool ok" ;;
+esac

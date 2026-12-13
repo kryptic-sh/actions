@@ -1,0 +1,3 @@
+#!/bin/sh
+echo "fixtool installed"
+exit 0

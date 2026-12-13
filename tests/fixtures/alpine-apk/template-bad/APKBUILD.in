@@ -1,0 +1,20 @@
+pkgname=fixtool
+pkgver={VERSION}
+pkgrel=0
+pkgdesc="The alpine-apk action's fixture, from a template"
+url="https://example.invalid/fixtool"
+arch="x86_64"
+license="MIT"
+options="!check !strip"
+source="fixtool-v$pkgver-x86_64-unknown-linux-musl.tar.gz::https://example.invalid/fixtool-v$pkgver-x86_64-unknown-linux-musl.tar.gz"
+
+package() {
+    install -Dm755 "$srcdir/fixtool" "$pkgdir/usr/bin/fixtool"
+    install -Dm755 "$srcdir/fixtool-extra" "$pkgdir/usr/bin/fixtool-extra"
+    install -Dm644 "$srcdir/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+    install -Dm644 "$srcdir/README.md" "$pkgdir/usr/share/doc/$pkgname/README.md"
+    "$srcdir/fixtool" --completions bash > bash.out
+    install -Dm644 bash.out "$pkgdir/usr/share/bash-completion/completions/fixtool"
+}
+
+sha512sums="{SHA512_ARM64}  fixtool-v$pkgver-x86_64-unknown-linux-musl.tar.gz"

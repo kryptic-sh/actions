@@ -1,0 +1,240 @@
+#!/usr/bin/env bash
+# Tests alpine-apk: its helpers, its refusals, and a real build and install of
+# a fixture tarball on two Alpine versions, the action's default image and the
+# older one in tests/fixtures/alpine-apk/old-image (abuild 3.17), from a
+# generated and from a template APKBUILD. The upload runs against a `gh` shim.
+# Needs docker and network (the container installs alpine-sdk).
+set -euo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+action="$root/alpine-apk"
+fixtures="$root/tests/fixtures/alpine-apk"
+scratch=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/alpine-apk-test.XXXXXX")
+trap 'rm -rf -- "$scratch"' EXIT
+out="$scratch/out.log"
+
+# The image the action ships with, and the older one the CI matrix also uses.
+default_image=$(sed -n 's/^    default: \(alpine:[^ ]*@sha256:[0-9a-f]*\)$/\1/p' "$action/action.yml")
+[ -n "$default_image" ] || { echo "FAIL: no default image in action.yml"; exit 1; }
+old_image=$(cat "$fixtures/old-image")
+
+fail() {
+  echo "FAIL: $*"
+  [ ! -f "$out" ] || cat "$out"
+  exit 1
+}
+
+# shellcheck source=../alpine-apk/lib.sh
+source "$action/lib.sh"
+
+# --- helpers ---
+check_eq() {
+  [ "$2" = "$3" ] || fail "$1: got '$2', want '$3'"
+  echo "ok: $1"
+}
+# check_ok <what> <command...>: the command must succeed; check_no: must fail.
+check_ok() {
+  local what="$1"
+  shift
+  "$@" >/dev/null 2>&1 || fail "$what: expected success"
+  echo "ok: $what"
+}
+check_no() {
+  local what="$1"
+  shift
+  if "$@" >/dev/null 2>&1; then fail "$what: expected failure"; fi
+  echo "ok: $what"
+}
+
+check_eq "version of a tag" "$(version_of_tag v1.2.3)" 1.2.3
+check_no "a tag without v has no version" version_of_tag 1.2.3
+check_no "an empty tag has no version" version_of_tag ""
+check_no "a bare v has no version" version_of_tag v
+check_ok "plain version" is_version 1.2.3
+check_ok "version with a prerelease suffix" is_version 1.2.3_rc1
+check_no "hyphenated version" is_version 1.2.3-rc1
+check_no "version with a quote" is_version '1.2"3'
+check_no "empty version" is_version ""
+check_ok "package name" is_word tmxr
+check_ok "name with a hyphen" is_word inbx-sync
+check_no "name with a slash" is_word a/b
+check_no "name with a space" is_word 'a b'
+check_no "name with a quote" is_word 'a"b'
+check_no "name with a dollar" is_word $'a$b'
+check_ok "plain text" is_plain_text 'A tmux-style multiplexer: Linux, macOS (and Windows)'
+check_no "text with a dollar" is_plain_text $'a $(rm) b'
+check_no "text with a backtick" is_plain_text $'a `x` b'
+check_no "text with a double quote" is_plain_text 'a "b'
+check_no "text with a newline" is_plain_text $'a\nb'
+check_no "text with a tab" is_plain_text $'a\tb'
+check_no "text with a carriage return" is_plain_text $'a\rb'
+check_no "empty text" is_plain_text ""
+check_eq "asset name" "$(asset_name tmxr 1.2.3)" tmxr-v1.2.3-x86_64-unknown-linux-musl.tar.gz
+
+generated=$(render_generated tmxr 1.2.3 "A thing" https://x.invalid MIT "" "tmxr tmxr-sync" true true https://x.invalid/a.tar.gz abc123)
+echo "$generated" >"$scratch/apkbuild"
+has() { grep -qF -- "$1" "$scratch/apkbuild" || fail "generated APKBUILD lacks: $1"; }
+lacks() { if grep -qF -- "$1" "$scratch/apkbuild"; then fail "generated APKBUILD has: $1"; fi; }
+has 'pkgname=tmxr'
+has 'pkgver=1.2.3'
+has 'pkgdesc="A thing"'
+has 'source="tmxr-v1.2.3-x86_64-unknown-linux-musl.tar.gz::https://x.invalid/a.tar.gz"'
+has 'sha512sums="abc123  tmxr-v1.2.3-x86_64-unknown-linux-musl.tar.gz"'
+has $'install -Dm755 "$srcdir/tmxr" "$pkgdir/usr/bin/tmxr"'
+has $'install -Dm755 "$srcdir/tmxr-sync" "$pkgdir/usr/bin/tmxr-sync"'
+has $'"$srcdir/tmxr" --completions zsh'
+has $'"$srcdir/tmxr" --man'
+has '/usr/share/man/man1/tmxr.1.gz'
+lacks 'depends='
+echo "ok: generated APKBUILD with completions and man"
+plain=$(render_generated tmxr 1.2.3 "A thing" https://x.invalid MIT "libx liby" tmxr false false https://x.invalid/a.tar.gz abc123)
+echo "$plain" >"$scratch/apkbuild"
+has 'depends="libx liby"'
+lacks '--completions'
+lacks '--man'
+lacks 'tmxr-sync'
+echo "ok: generated APKBUILD without completions, man or extra binaries"
+
+cat >"$scratch/t.in" <<'T'
+pkgver={VERSION}
+sha512sums="{SHA512_X86_64}  x"
+build() { echo "${pkgver}" "${PKGDEST}"; }
+T
+render_template "$scratch/t.in" 9.9.9 deadbeef >"$scratch/t.out"
+grep -qF 'pkgver=9.9.9' "$scratch/t.out" || fail "template version not filled"
+grep -qF 'sha512sums="deadbeef  x"' "$scratch/t.out" || fail "template sha512 not filled"
+check_ok "a filled template has no placeholder left, and shell variables are not placeholders" unfilled_placeholders "$scratch/t.out"
+printf 'sha512sums="{SHA512_ARM64}  x"\n' >"$scratch/bad.out"
+check_no "an unknown placeholder is found" unfilled_placeholders "$scratch/bad.out"
+
+# The generated APKBUILD installs the same files as tmxr's own template (a copy
+# in the fixtures): the paths written under $pkgdir, with $pkgname resolved.
+installed_paths() {
+  grep -o "[\$]pkgdir/[^\"]*" "$1" | sed 's/[$]pkgname/tmxr/' | sort
+}
+render_generated tmxr 1.0.0 d https://x.invalid MIT "" tmxr true true https://x.invalid/a.tar.gz abc >"$scratch/tmxr-generated"
+installed_paths "$fixtures/tmxr/APKBUILD.in" >"$scratch/paths-template"
+installed_paths "$scratch/tmxr-generated" >"$scratch/paths-generated"
+[ "$(wc -l <"$scratch/paths-template")" -gt 1 ] || fail "no installed paths found in tmxr's template"
+diff "$scratch/paths-template" "$scratch/paths-generated" >"$out" || fail "tmxr: generated APKBUILD installs different files than the template"
+echo "ok: tmxr's generated APKBUILD installs the files of its template"
+
+# --- the script's refusals, which stop before any container starts ---
+# run_script <env assignments...>: build.sh in a scratch directory.
+mkdir "$scratch/cwd" "$scratch/bin"
+"$fixtures/make-tarball.sh" "$scratch/fixture.tar.gz"
+run_script() {
+  (cd "$scratch/cwd" && env PATH="$scratch/bin:$PATH" INPUT_NAME=fixtool INPUT_TAG=v1.0.0 \
+    INPUT_DESCRIPTION="fixture" INPUT_LICENSE=MIT INPUT_IMAGE="$default_image" \
+    GITHUB_REPOSITORY=o/fixtool GH_TOKEN=fake "$@" bash "$action/build.sh") >"$out" 2>&1
+}
+expect_fail() {
+  local what="$1" fragment="$2"
+  shift 2
+  if run_script "$@"; then fail "$what: expected failure"; fi
+  grep -qF -- "$fragment" "$out" || fail "$what: failed, but without '${fragment}'"
+  echo "ok: $what"
+}
+# A gh shim that records its calls: a dry run must make none.
+cat >"$scratch/bin/gh" <<SHIM
+#!/usr/bin/env bash
+echo "\$*" >>"$scratch/gh-calls"
+SHIM
+chmod +x "$scratch/bin/gh"
+# A docker shim that records a start: a refusal must come before it.
+cat >"$scratch/bin/docker" <<SHIM
+#!/usr/bin/env bash
+echo "\$*" >>"$scratch/docker-calls"
+exit 1
+SHIM
+chmod +x "$scratch/bin/docker"
+expect_fail "real run on a tag without v" "does not start with 'v'" INPUT_TAG=1.0.0
+expect_fail "real run on a tag without v whose version matches" "does not start with 'v'" INPUT_TAG=1.0.0 INPUT_VERSION=1.0.0
+expect_fail "real run on an empty tag" "does not start with 'v'" INPUT_TAG=
+expect_fail "version that is not the tag's" "is not the tag 'v1.0.0'" INPUT_VERSION=2.0.0
+expect_fail "hyphenated tag" "is not an apk version" INPUT_TAG=v1.0.0-rc1
+expect_fail "dry run without a tarball" "dry-run needs tarball" INPUT_DRY_RUN=true
+expect_fail "dry run with a missing tarball" "does not exist" INPUT_DRY_RUN=true INPUT_TARBALL="$scratch/nope.tar.gz"
+expect_fail "dry run with no tag and no version" "set version" INPUT_DRY_RUN=true INPUT_TAG=main INPUT_TARBALL="$scratch/fixture.tar.gz"
+expect_fail "missing template" "template '$scratch/nope.in' does not exist" INPUT_DRY_RUN=true INPUT_TARBALL="$scratch/fixture.tar.gz" INPUT_TEMPLATE="$scratch/nope.in"
+expect_fail "bad dry-run flag" "dry-run must be 'true' or 'false'" INPUT_DRY_RUN=yes
+expect_fail "bad completions flag" "completions must be 'true' or 'false'" INPUT_COMPLETIONS=1
+expect_fail "empty description" "description" INPUT_DESCRIPTION=
+expect_fail "description with a dollar" "description" $'INPUT_DESCRIPTION=a $(b)'
+expect_fail "binary with a slash" "not a valid package or binary name" INPUT_BINARIES=../x
+expect_fail "unfilled template placeholder" "unfilled placeholder" INPUT_DRY_RUN=true INPUT_TARBALL="$scratch/fixture.tar.gz" INPUT_TEMPLATE="$fixtures/template-bad/APKBUILD.in"
+[ ! -e "$scratch/docker-calls" ] || fail "a refusal still started a container: $(cat "$scratch/docker-calls")"
+echo "ok: no refusal started a container"
+# A container that succeeds and builds nothing is an error, not one package.
+printf '#!/usr/bin/env bash\nexit 0\n' >"$scratch/bin/docker"
+expect_fail "a build that produced no .apk" "expected one .apk from the build, found 0" INPUT_DRY_RUN=true INPUT_TARBALL="$scratch/fixture.tar.gz"
+rm "$scratch/bin/docker"
+
+# --- real builds ---
+# build_mode <image> <generated|template>: dry run, then install and check.
+build_mode() {
+  local image="$1" mode="$2" want
+  rm -rf "$scratch/cwd" && mkdir "$scratch/cwd"
+  if [ "$mode" = generated ]; then
+    run_script INPUT_DRY_RUN=true INPUT_TARBALL="$scratch/fixture.tar.gz" INPUT_IMAGE="$image" \
+      INPUT_BINARIES="fixtool fixtool-extra" INPUT_COMPLETIONS=true INPUT_MAN=true \
+      INPUT_DEPENDS=tzdata GITHUB_OUTPUT="$scratch/outputs" || fail "${mode} build on ${image}"
+  else
+    run_script INPUT_DRY_RUN=true INPUT_TARBALL="$scratch/fixture.tar.gz" INPUT_IMAGE="$image" \
+      INPUT_TEMPLATE="$fixtures/template/APKBUILD.in" GITHUB_OUTPUT="$scratch/outputs" ||
+      fail "${mode} build on ${image}"
+  fi
+  want=$scratch/cwd/fixtool-1.0.0-r0.apk
+  [ -f "$want" ] || fail "${mode} on ${image}: no $want"
+  [ -f "$want.sha256" ] || fail "${mode} on ${image}: no .sha256"
+  (cd "$scratch/cwd" && sha256sum -c "fixtool-1.0.0-r0.apk.sha256" >/dev/null) || fail "${mode}: checksum file does not match"
+  grep -qxF "apk=$want" "$scratch/outputs" || fail "${mode}: apk output"
+  grep -qxF "sha256=$(sha256sum "$want" | cut -d' ' -f1)" "$scratch/outputs" || fail "${mode}: sha256 output"
+  grep -qxF "image=$image" "$scratch/outputs" || fail "${mode}: image output"
+  "$root/tests/alpine-apk-verify.sh" "$image" "$want" "$mode" >"$out" 2>&1 || fail "${mode} on ${image}: install check"
+  echo "ok: ${mode} build, $(grep -o 'installed and checked.*' "$out")"
+  rm -f "$scratch/outputs"
+}
+for image in "$default_image" "$old_image"; do
+  for mode in generated template; do
+    build_mode "$image" "$mode"
+  done
+done
+# A dry run uploads nothing and never reaches the network for the asset.
+[ ! -e "$scratch/gh-calls" ] || fail "a dry run called gh"
+
+# --- a real run: curl and gh replaced by shims ---
+cat >"$scratch/bin/curl" <<SHIM
+#!/usr/bin/env bash
+echo "\$*" >>"$scratch/curl-calls"
+# The last two arguments are -o's target and the URL; serve the fixture.
+for arg in "\$@"; do last_url=\$arg; done
+case "\$last_url" in
+  https://github.com/o/fixtool/releases/download/v1.0.0/fixtool-v1.0.0-x86_64-unknown-linux-musl.tar.gz) ;;
+  *) echo "unexpected URL \$last_url" >&2; exit 22 ;;
+esac
+while [ \$# -gt 0 ]; do
+  [ "\$1" = -o ] && cp "$scratch/fixture.tar.gz" "\$2"
+  shift
+done
+SHIM
+chmod +x "$scratch/bin/curl"
+rm -rf "$scratch/cwd" && mkdir "$scratch/cwd"
+run_script INPUT_BINARIES="fixtool fixtool-extra" INPUT_COMPLETIONS=true INPUT_MAN=true \
+  INPUT_DEPENDS=tzdata || fail "real run"
+grep -qF -- '-fsSL' "$scratch/curl-calls" || fail "the download is not curl -fsSL"
+check_eq "real run uploads the apk and its checksum" "$(cat "$scratch/gh-calls")" \
+  "release upload v1.0.0 fixtool-1.0.0-r0.apk fixtool-1.0.0-r0.apk.sha256 --repo o/fixtool --clobber"
+"$root/tests/alpine-apk-verify.sh" "$default_image" "$scratch/cwd/fixtool-1.0.0-r0.apk" generated >"$out" 2>&1 || fail "real run's package"
+
+# A failed download stops the run before a container starts or anything is uploaded.
+rm -f "$scratch/gh-calls"
+cat >"$scratch/bin/curl" <<'SHIM'
+#!/usr/bin/env bash
+exit 22
+SHIM
+rm -rf "$scratch/cwd" && mkdir "$scratch/cwd"
+expect_fail "a failed download" "could not download" INPUT_BINARIES=fixtool
+[ ! -e "$scratch/gh-calls" ] || fail "uploaded after a failed download"
+
+echo "all alpine-apk tests passed"

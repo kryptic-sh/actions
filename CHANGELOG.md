@@ -8,6 +8,21 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- `alpine-apk`: builds an x86_64 Alpine `.apk` from a release's
+  `<name>-v<version>-x86_64-unknown-linux-musl.tar.gz` inside an Alpine
+  container it starts with `docker run`, from an image pinned by digest (the
+  `image` input, default Alpine 3.25), and uploads the `.apk` and its `.sha256`
+  to the tag's release. The abuild public key and the built package are found by
+  search, so abuild 3.17 and 3.18 both work. The APKBUILD is generated from
+  `name`, `version`, `description`, `url`, `license`, `binaries`, `depends`,
+  `completions` and `man`, or taken from a repo's `APKBUILD.in` with `template`
+  (`{VERSION}` and `{SHA512_X86_64}` filled in, any other placeholder fails, and
+  files beside it are copied along). A real run refuses a tag that does not
+  start with `v`; `dry-run` builds from the `tarball` input and uploads nothing.
+  Outputs: `apk`, `sha256` and `image`.
+
 ## [0.1.1] - 2026-12-13
 
 ### Added

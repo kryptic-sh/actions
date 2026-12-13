@@ -1,0 +1,119 @@
+name: alpine-apk
+description: >-
+  Build an Alpine .apk (x86_64) from a release's musl tarball inside a pinned
+  Alpine container, and upload it and its .sha256 to the tag's release.
+author: kryptic-sh
+inputs:
+  name:
+    description: Package name. Default is the repository's name.
+    required: false
+    default: ''
+  version:
+    description: >-
+      Package version, digits and letters with . and _ (no hyphen). Default is
+      the tag without its v. A real run requires it to match the tag.
+    required: false
+    default: ''
+  tag:
+    description: The release tag, vX.Y.Z.
+    required: false
+    default: ${{ github.ref_name }}
+  description:
+    description: One-line package description. Required unless template is set.
+    required: false
+    default: ''
+  url:
+    description: Package homepage. Default is the repository's URL.
+    required: false
+    default: ''
+  license:
+    description: SPDX licence expression. Required unless template is set.
+    required: false
+    default: ''
+  binaries:
+    description: >-
+      Whitespace-separated binaries in the tarball to install in /usr/bin.
+      Default is the package name.
+    required: false
+    default: ''
+  depends:
+    description: >-
+      Whitespace-separated Alpine package names needed at run time, such as
+      libraries the binary loads with dlopen. Bare names only: no `so:` or
+      `cmd:` dependencies and no version constraints.
+    required: false
+    default: ''
+  completions:
+    description: >-
+      Install bash, zsh and fish completions from `<name> --completions
+      <shell>`.
+    required: false
+    default: 'false'
+  man:
+    description: Install the man page from `<name> --man`.
+    required: false
+    default: 'false'
+  template:
+    description: >-
+      Path of a repo's APKBUILD.in, used instead of generating an APKBUILD.
+      {VERSION} and {SHA512_X86_64} are filled in; any other {PLACEHOLDER} fails
+      the action. Regular files beside it are copied beside the APKBUILD.
+    required: false
+    default: ''
+  token:
+    description: Token `gh` uses to upload; needs contents write.
+    required: false
+    default: ${{ github.token }}
+  image:
+    description: >-
+      Alpine image the package is built in, pinned by digest. The action finds
+      the abuild keys and packages by search, so images with an older or newer
+      abuild work.
+    required: false
+    default: alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+  dry-run:
+    description: >-
+      Build from the local tarball input and upload nothing, downloading
+      nothing.
+    required: false
+    default: 'false'
+  tarball:
+    description: >-
+      Dry run only: the local release tarball to build from, in place of the
+      release asset.
+    required: false
+    default: ''
+
+outputs:
+  apk:
+    description: Absolute path of the built .apk, in the working directory.
+    value: ${{ steps.build.outputs.apk }}
+  sha256:
+    description: SHA-256 of the .apk, as written to the .sha256 file.
+    value: ${{ steps.build.outputs.sha256 }}
+  image:
+    description: The image the package was built in.
+    value: ${{ steps.build.outputs.image }}
+
+runs:
+  using: composite
+  steps:
+    - id: build
+      shell: bash
+      env:
+        INPUT_NAME: ${{ inputs.name }}
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_TAG: ${{ inputs.tag }}
+        INPUT_DESCRIPTION: ${{ inputs.description }}
+        INPUT_URL: ${{ inputs.url }}
+        INPUT_LICENSE: ${{ inputs.license }}
+        INPUT_BINARIES: ${{ inputs.binaries }}
+        INPUT_DEPENDS: ${{ inputs.depends }}
+        INPUT_COMPLETIONS: ${{ inputs.completions }}
+        INPUT_MAN: ${{ inputs.man }}
+        INPUT_TEMPLATE: ${{ inputs.template }}
+        INPUT_TARBALL: ${{ inputs.tarball }}
+        INPUT_DRY_RUN: ${{ inputs.dry-run }}
+        INPUT_IMAGE: ${{ inputs.image }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: bash "${{ github.action_path }}/build.sh"
