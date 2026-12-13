@@ -1,0 +1,37 @@
+name: ci-verdict
+description: >-
+  Give one verdict on the needs context of a workflow's last job: fail if any
+  needed job failed, was cancelled, or was skipped without being allowed to be,
+  and print a table of the results.
+author: kryptic-sh
+
+inputs:
+  needs:
+    description: >-
+      The caller's `toJSON(needs)`, the object of every needed job and its
+      result.
+    required: true
+  allow-skipped:
+    description: >-
+      Whitespace-separated ids of needed jobs that may be skipped, or `*` for
+      every needed job. Any other skipped job fails. Empty by default: a skipped
+      job fails.
+    required: false
+    default: ''
+  require-success:
+    description: >-
+      Whitespace-separated ids of needed jobs that must succeed even where
+      `allow-skipped: '*'` lets the others be skipped, such as the job that
+      chooses which others run.
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        INPUT_NEEDS: ${{ inputs.needs }}
+        INPUT_ALLOW_SKIPPED: ${{ inputs.allow-skipped }}
+        INPUT_REQUIRE_SUCCESS: ${{ inputs.require-success }}
+      run: bash "${{ github.action_path }}/verdict.sh"

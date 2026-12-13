@@ -42,9 +42,9 @@ jobs:
           persist-credentials: false
       - name: Check every script
         run:
-          shellcheck alpine-apk/*.sh crates-publish/*.sh github-release/*.sh
-          lib/*.sh tests/*.sh tests/fixtures/alpine-apk/*.sh
-          tests/fixtures/alpine-apk/fixtool
+          shellcheck alpine-apk/*.sh ci-verdict/*.sh crates-publish/*.sh
+          github-release/*.sh miri/*.sh rust-setup/*.sh lib/*.sh tests/*.sh
+          tests/fixtures/alpine-apk/*.sh tests/fixtures/alpine-apk/fixtool
           tests/fixtures/alpine-apk/fixtool-extra
 
   # The script's own logic against a local crates.io stand-in: ordering,
@@ -95,6 +95,41 @@ jobs:
         with:
           persist-credentials: false
       - run: tests/check-actions.sh
+
+  # What rust-setup and miri share: which of the toolchain input, a toolchain
+  # file or the default wins, and the one setup-rust-toolchain both pin.
+  test-rust-actions-script:
+    name: test rust-actions helpers
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: tests/rust-actions.sh
+
+  # miri/run.sh against a cargo stand-in: one invocation per line, and none of
+  # them handed the script's stdin.
+  test-miri-script:
+    name: test miri script
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: tests/miri-script.sh
+
+  # The verdict script on synthetic `needs` objects: every result, every list.
+  test-ci-verdict-script:
+    name: test ci-verdict script
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: tests/ci-verdict.sh
 
   # The actions themselves, as a caller runs them, in dry-run mode. crates.io
   # is queried read-only.
@@ -517,6 +552,307 @@ jobs:
           test "$UNPINNED" = failure
           test "$NOTINMANIFEST" = failure
 
+  # rust-setup as a caller runs it: with no toolchain input it installs what the
+  # nearest rust-toolchain.toml pins (in the directory or above it), with its
+  # components and targets, and falls back to stable with no file; an input
+  # overrides the file (the moving channel has a job of its own). The pins are
+  # not the runner's stable, so the file being followed shows in the version.
+  selftest-rust-setup:
+    name: self-test rust-setup
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      FIXTURE: tests/fixtures/rust/pinned
+      OVERRIDE: 1.88.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The defaults: cache on, nothing but the directory given.
+      - id: pinned
+        uses: ./rust-setup
+        with:
+          working-directory: ${{ env.FIXTURE }}
+      - name: Check the toolchain file was followed
+        env:
+          OUTPUT: ${{ steps.pinned.outputs.rustc-version }}
+        run: |
+          want=$(sed -n 's/^channel = "\(.*\)"$/\1/p' "$FIXTURE/rust-toolchain.toml")
+          test -n "$want"
+          test "$want" != "$OVERRIDE"
+          test "$(cd "$FIXTURE" && rustc --version | cut -d ' ' -f 2)" = "$want"
+          test "$(echo "$OUTPUT" | cut -d ' ' -f 2)" = "$want"
+          # What the file lists beside the channel is installed too.
+          (cd "$FIXTURE" && rustup component list --installed) | grep '^llvm-tools'
+          (cd "$FIXTURE" && rustup target list --installed) | grep -Fx wasm32-unknown-unknown
+          # The action's defaults for the two settings it exports.
+          test "$CARGO_BUILD_WARNINGS" = deny
+          test -z "${RUSTFLAGS:-}"
+      # An input wins over the file in that directory.
+      - id: override
+        uses: ./rust-setup
+        with:
+          toolchain: ${{ env.OVERRIDE }}
+          working-directory: ${{ env.FIXTURE }}
+          cache: 'false'
+      - name: Check the input overrode the file
+        env:
+          OUTPUT: ${{ steps.override.outputs.rustc-version }}
+        run: |
+          test "$(cd "$FIXTURE" && rustc --version | cut -d ' ' -f 2)" = "$OVERRIDE"
+          test "$(echo "$OUTPUT" | cut -d ' ' -f 2)" = "$OVERRIDE"
+      # A file above working-directory is the nearest one, and is followed.
+      - id: above
+        uses: ./rust-setup
+        with:
+          working-directory: tests/fixtures/rust/above/crate
+          cache: 'false'
+      - name: Check the file above the directory was followed
+        env:
+          OUTPUT: ${{ steps.above.outputs.rustc-version }}
+        run: |
+          want=$(sed -n 's/^channel = "\(.*\)"$/\1/p' tests/fixtures/rust/above/rust-toolchain.toml)
+          test -n "$want"
+          test "$(cd tests/fixtures/rust/above/crate && rustc --version | cut -d ' ' -f 2)" = "$want"
+          test "$(echo "$OUTPUT" | cut -d ' ' -f 2)" = "$want"
+      # No file anywhere above and no input: stable.
+      - id: unpinned
+        uses: ./rust-setup
+        with:
+          working-directory: tests/fixtures/rust/unpinned
+          cache: 'false'
+      - name: Check stable was installed with no file and no input
+        env:
+          OUTPUT: ${{ steps.unpinned.outputs.rustc-version }}
+        run: |
+          test ! -e rust-toolchain.toml && test ! -e rust-toolchain
+          test "$(cd tests/fixtures/rust/unpinned && rustc --version)" = "$(rustup run stable rustc --version)"
+          test "$OUTPUT" = "$(rustup run stable rustc --version)"
+
+  # A file naming a moving channel: a runner whose `stable` is older is brought
+  # up to date, and the file's components and targets are installed. The
+  # runner's stable is replaced by an old release under the name `stable`, so
+  # that skipping the update leaves the old one in place and fails the check.
+  selftest-rust-setup-moving:
+    name: self-test rust-setup moving channel
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      FIXTURE: tests/fixtures/rust/moving
+      STALE: 1.85.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Make the runner's stable an old one
+        run: |
+          host=$(rustc -vV | sed -n 's/^host: //p')
+          home=$(rustup show home)
+          # With what the file lists, so that nothing is missing and only the
+          # update itself can move it.
+          rustup toolchain install "$STALE" --profile minimal --no-self-update \
+            --component llvm-tools --target wasm32-unknown-unknown
+          rustup toolchain uninstall stable
+          mv "$home/toolchains/$STALE-$host" "$home/toolchains/stable-$host"
+          rm -f "$home/update-hashes/stable-$host"
+          test "$(rustc +stable --version | cut -d ' ' -f 2)" = "$STALE"
+      - uses: ./rust-setup
+        with:
+          working-directory: ${{ env.FIXTURE }}
+          cache: 'false'
+      - name: Check the moving channel is now the newest
+        run: |
+          rustup check | tee check.log
+          grep -iE '^stable-.* - up to date' check.log
+          rm check.log
+          test "$(cd "$FIXTURE" && rustc --version | cut -d ' ' -f 2)" != "$STALE"
+          # The components and targets the file lists were installed.
+          (cd "$FIXTURE" && rustup component list --installed) | grep '^llvm-tools'
+          (cd "$FIXTURE" && rustup target list --installed) | grep -Fx wasm32-unknown-unknown
+
+  # build-warnings reaches cargo: with `deny` a warning fails the build of the
+  # warning fixture, with `warn` it passes and still shows the warning. The
+  # variable is exported once per job, so each setting has its own.
+  selftest-rust-setup-warnings:
+    name: self-test rust-setup warnings (${{ matrix.mode }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [deny, warn]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./rust-setup
+        with:
+          toolchain: stable
+          build-warnings: ${{ matrix.mode }}
+          cache: 'false'
+      - name: Check the setting took effect on a build
+        env:
+          MODE: ${{ matrix.mode }}
+        run: tests/warnings-fixture.sh --inherit "$MODE"
+
+  # The inputs that shape the install: components, targets, RUSTFLAGS and the
+  # build-warnings setting, in a job of their own because both settings are
+  # exported once per job.
+  selftest-rust-setup-inputs:
+    name: self-test rust-setup inputs
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./rust-setup
+        with:
+          toolchain: stable
+          components: clippy,rustfmt,llvm-tools
+          targets: wasm32-unknown-unknown
+          build-warnings: warn
+          rustflags: -D warnings
+          cache: 'false'
+      - name: Check the inputs took effect
+        run: |
+          cargo clippy --version
+          cargo fmt --version
+          # Not part of the runner's toolchain, so the input installed it.
+          rustup component list --installed | grep '^llvm-tools'
+          rustup target list --installed | grep -Fx wasm32-unknown-unknown
+          test "$CARGO_BUILD_WARNINGS" = warn
+          test "$RUSTFLAGS" = '-D warnings'
+
+  # miri as a caller runs it: passing on a fixture with no undefined behaviour,
+  # failing on one that reads past a slice, and a filter that leaves the
+  # unsound test out. tests/miri-fixtures.sh then runs the script on the same
+  # fixtures for the reasons, so a toolchain that did not install is not
+  # mistaken for a finding.
+  selftest-miri:
+    name: self-test miri
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: good
+        uses: ./miri
+        with:
+          working-directory: tests/fixtures/miri/good
+      - id: bad
+        continue-on-error: true
+        uses: ./miri
+        with:
+          working-directory: tests/fixtures/miri/ub
+          cache: 'false'
+      - id: filtered
+        uses: ./miri
+        with:
+          working-directory: tests/fixtures/miri/ub
+          tests: '-- reads_inside_the_slice'
+          miriflags: -Zmiri-disable-isolation
+          cache: 'false'
+      - name: Check why the bad fixture failed
+        run: tests/miri-fixtures.sh
+      - name: Check the clean fixture passed and the unsound one was refused
+        env:
+          GOOD: ${{ steps.good.outcome }}
+          BAD: ${{ steps.bad.outcome }}
+          FILTERED: ${{ steps.filtered.outcome }}
+        run: |
+          test "$GOOD" = success
+          test "$BAD" = failure
+          test "$FILTERED" = success
+
+  # Two trivial jobs give ci-verdict a real `needs`: one that succeeds and one
+  # that is skipped. Failed and cancelled results cannot be made on purpose in
+  # a run that must stay green, so the synthetic ones are in the self-test.
+  verdict-fixture-ok:
+    name: verdict fixture (succeeds)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: 'true'
+
+  verdict-fixture-skipped:
+    name: verdict fixture (skipped)
+    # Never true, so the job is skipped; a literal `false` is refused by
+    # actionlint.
+    if: github.event_name == 'never'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: 'false'
+
+  # ci-verdict as a caller runs it, on a real `needs` and on synthetic ones.
+  selftest-ci-verdict:
+    name: self-test ci-verdict
+    needs: [verdict-fixture-ok, verdict-fixture-skipped]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The real needs: a success and a skip.
+      - id: allowed
+        uses: ./ci-verdict
+        with:
+          needs: ${{ toJSON(needs) }}
+          allow-skipped: verdict-fixture-skipped
+      - id: anyskip
+        uses: ./ci-verdict
+        with:
+          needs: ${{ toJSON(needs) }}
+          allow-skipped: '*'
+          require-success: verdict-fixture-ok
+      - id: strict
+        continue-on-error: true
+        uses: ./ci-verdict
+        with:
+          needs: ${{ toJSON(needs) }}
+      - id: requiredskip
+        continue-on-error: true
+        uses: ./ci-verdict
+        with:
+          needs: ${{ toJSON(needs) }}
+          allow-skipped: '*'
+          require-success: verdict-fixture-skipped
+      # Results this run cannot make on purpose.
+      - id: failed
+        continue-on-error: true
+        uses: ./ci-verdict
+        with:
+          needs: '{"a":{"result":"success"},"b":{"result":"failure"}}'
+          allow-skipped: '*'
+      - id: cancelled
+        continue-on-error: true
+        uses: ./ci-verdict
+        with:
+          needs: '{"a":{"result":"success"},"b":{"result":"cancelled"}}'
+          allow-skipped: '*'
+      - name: Check the verdicts
+        env:
+          ALLOWED: ${{ steps.allowed.outcome }}
+          ANYSKIP: ${{ steps.anyskip.outcome }}
+          STRICT: ${{ steps.strict.outcome }}
+          REQUIREDSKIP: ${{ steps.requiredskip.outcome }}
+          FAILED: ${{ steps.failed.outcome }}
+          CANCELLED: ${{ steps.cancelled.outcome }}
+        run: |
+          test "$ALLOWED" = success
+          test "$ANYSKIP" = success
+          test "$STRICT" = failure
+          test "$REQUIREDSKIP" = failure
+          test "$FAILED" = failure
+          test "$CANCELLED" = failure
+
+  # Not `uses: ./ci-verdict`: this job is the gate that the ci-verdict
+  # self-test reports to, and a verdict action that wrongly passed everything
+  # would pass over its own failing self-test here too.
   ci-result:
     name: CI result
     needs:
@@ -526,6 +862,9 @@ jobs:
       - test-github-release-script
       - test-alpine-apk-script
       - test-check-actions-script
+      - test-rust-actions-script
+      - test-miri-script
+      - test-ci-verdict-script
       - selftest-crates-publish
       - selftest-github-release
       - selftest-alpine-apk
@@ -533,6 +872,12 @@ jobs:
       - selftest-cargo-deny
       - selftest-cargo-audit
       - selftest-machete
+      - selftest-rust-setup
+      - selftest-rust-setup-inputs
+      - selftest-rust-setup-moving
+      - selftest-rust-setup-warnings
+      - selftest-miri
+      - selftest-ci-verdict
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

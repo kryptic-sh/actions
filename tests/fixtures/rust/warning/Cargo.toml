@@ -1,0 +1,5 @@
+[package]
+name = "kryptic-actions-fixture-warning"
+version = "0.0.0"
+edition = "2021"
+publish = false

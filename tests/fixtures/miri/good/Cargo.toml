@@ -1,0 +1,5 @@
+[package]
+name = "kryptic-actions-fixture-miri-good"
+version = "0.0.0"
+edition = "2021"
+publish = false

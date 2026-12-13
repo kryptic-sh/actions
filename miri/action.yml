@@ -1,0 +1,82 @@
+name: miri
+description: >-
+  Install nightly Rust with the miri component, build miri's sysroot and run
+  `cargo miri test` over the caller's crates, one invocation per line of the
+  `tests` input, to find undefined behaviour the native test run cannot see.
+author: kryptic-sh
+
+inputs:
+  tests:
+    description: >-
+      One `cargo miri test` invocation per line: the arguments that follow
+      `cargo miri test`, split on whitespace, with no quoting. A `--` hands what
+      follows to the test binary, as cargo does, so `--lib -p my-crate -- --skip
+      sys::` runs `cargo miri test --lib -p my-crate -- --skip sys::`. Blank
+      lines are ignored and the first failing line stops the run. Empty runs
+      `cargo miri test` once, over everything.
+    required: false
+    default: ''
+  miriflags:
+    description: >-
+      Value for `MIRIFLAGS`, such as `-Zmiri-disable-isolation`. Empty leaves
+      the job's own `MIRIFLAGS` in place.
+    required: false
+    default: ''
+  toolchain:
+    description: >-
+      Toolchain to run miri on, as rustup names it; empty means `nightly`. Miri
+      ships only with nightly, and every run names the toolchain with
+      `cargo +<toolchain>`, so a repo's rust-toolchain.toml does not override
+      it. Later steps of the job in `working-directory` run on it too, because
+      the install step sets a `rustup override` there.
+    required: false
+    default: nightly
+  build-warnings:
+    description: >-
+      Value for `CARGO_BUILD_WARNINGS` for the tests, as in `rust-setup`:
+      cargo 1.97 and later honour it, an older cargo ignores it. Building miri's
+      sysroot always runs with `warn`, because the manifest cargo-miri generates
+      for it carries a warning that `deny` would fail.
+    required: false
+    default: deny
+  working-directory:
+    description: 'Directory to run in: the workspace root, or a crate.'
+    required: false
+    default: '.'
+  cache:
+    description: Cache cargo's registry and target directory with rust-cache.
+    required: false
+    default: 'true'
+  cache-key:
+    description: >-
+      Extra rust-cache key, to tell apart miri jobs in one workflow.
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    # Before anything is installed, and with the same default as the run.
+    - shell: bash
+      env:
+        INPUT_TOOLCHAIN: ${{ inputs.toolchain || 'nightly' }}
+      run: bash "${{ github.action_path }}/run.sh" --check
+    # Upstream sets `rustup override` for `working-directory`, which keeps the
+    # cache key on the compiler used and leaves later steps there on this
+    # toolchain too.
+    - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      with:
+        toolchain: ${{ inputs.toolchain || 'nightly' }}
+        components: miri
+        build-warnings: ${{ inputs.build-warnings }}
+        rust-src-dir: ${{ inputs.working-directory }}
+        cache: ${{ inputs.cache }}
+        cache-key: ${{ inputs.cache-key }}
+    - shell: bash
+      env:
+        INPUT_WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        INPUT_TOOLCHAIN: ${{ inputs.toolchain || 'nightly' }}
+        INPUT_TESTS: ${{ inputs.tests }}
+        INPUT_MIRIFLAGS: ${{ inputs.miriflags }}
+      run: bash "${{ github.action_path }}/../lib/run-in-directory.sh" bash
+        "${{ github.action_path }}/run.sh"

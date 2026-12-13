@@ -12,6 +12,9 @@ is one directory at the repo root, so a caller writes
 | [`cargo-deny`](#cargo-deny-cargo-audit-and-machete)  | Runs a pinned cargo-deny against the repo's `deny.toml`.                      |
 | [`cargo-audit`](#cargo-deny-cargo-audit-and-machete) | Runs a pinned cargo-audit over the repo's `Cargo.lock`.                       |
 | [`machete`](#cargo-deny-cargo-audit-and-machete)     | Runs a pinned cargo-machete to find unused dependencies.                      |
+| [`rust-setup`](#rust-setup)                          | Installs a Rust toolchain, following `rust-toolchain.toml`, and caches cargo. |
+| [`miri`](#miri)                                      | Installs nightly with miri and runs `cargo miri test` over the repo.          |
+| [`ci-verdict`](#ci-verdict)                          | One pass/fail verdict over a workflow's `needs`, with a results table.        |
 
 ## Using an action
 
@@ -27,8 +30,9 @@ is one directory at the repo root, so a caller writes
   `date` and `sed -i` and bash 4 features. `crates-publish` also needs cargo
   1.90 or later, which packages and publishes several `-p` crates at once.
 - The caller checks out the repository and installs the toolchain (Rust for
-  `crates-publish`, `cargo-deny`, `cargo-audit` and `machete`); the actions do
-  neither. `gh`, `jq` and `curl` come with GitHub's runners.
+  `crates-publish`, `cargo-deny`, `cargo-audit` and `machete`, which
+  [`rust-setup`](#rust-setup) does); those actions do neither. `miri` installs
+  its own nightly. `gh`, `jq` and `curl` come with GitHub's runners.
 
 ## crates-publish
 
@@ -279,9 +283,228 @@ deps:
     - uses: kryptic-sh/actions/machete@v0.4.0
 ```
 
-The three actions call the scripts in `lib/` through a relative path, so a
-caller must use the repository at one ref, as
+The check actions and `miri` call the scripts in `lib/` through a relative path,
+so a caller must use the repository at one ref, as
 `uses: kryptic-sh/actions/<name>@<tag>` does.
+
+## rust-setup
+
+Installs a Rust toolchain and caches cargo's registry and `target/`. It wraps
+`actions-rust-lang/setup-rust-toolchain`, pinned by commit sha in its
+`action.yml` (which also holds the `rust-cache` version that action uses), the
+step the org's workflows repeat in every job.
+
+- **Which toolchain wins.** The first that exists: the `toolchain` input, then
+  the nearest `rust-toolchain.toml` or `rust-toolchain` at or above
+  `working-directory`, then `stable`. The search stops at the workspace root,
+  which is this action's choice (rustup itself walks up to `/`). The log says
+  which one won, and an input that overrides a file is noted, with the directory
+  it applies to:
+  `::notice::toolchain 'stable' overrides /home/runner/work/app/app/rust-toolchain.toml in . only`.
+- **A toolchain file is installed by rustup.** The action runs a bare
+  `rustup toolchain install` in the file's directory, which adds the file's
+  `components` and `targets` but leaves an installed channel as it is, then a
+  named `rustup toolchain install` of the toolchain rustup resolved there, which
+  syncs the channel to its latest release. A moving channel (`stable`, `beta`,
+  `nightly`, a minor version such as `1.85`) is thereby up to date, and a
+  runner's older preinstalled one is not the one tested. A file naming a
+  toolchain by `path` is left alone. A file naming a toolchain made with
+  `rustup toolchain link` is not supported: the named install fails for a
+  toolchain rustup did not install, so use `path` (or a `toolchain` input and no
+  file) for those. Give the file `profile = "minimal"`: a file read without one
+  installs rustup's default profile, with the documentation.
+- **An input only applies inside `working-directory`.** It installs the
+  toolchain and sets a `rustup override` for that directory, so other
+  directories of the job still follow their own files and the runner's default.
+  Passing `toolchain: stable` out of habit is how a repo that pins its channel
+  ends up testing another one, so leave it out unless the job needs a different
+  channel on purpose, as [`miri`](#miri) does. That override, and the one set
+  when there is no file, stay in place for the later steps of the job in that
+  directory, and on a self-hosted runner for later jobs; they are not unset.
+- **`RUSTUP_TOOLCHAIN` wins over all of it.** A job that sets it runs cargo on
+  that toolchain whatever the input, files and overrides say; the action warns
+  when it is set, and does not change it.
+- **Warnings.** `build-warnings` is exported as `CARGO_BUILD_WARNINGS` and
+  defaults to `deny`, as `setup-rust-toolchain` v2 does; cargo 1.97 and later
+  honour it, and an older cargo ignores it, so there a warning never fails the
+  build. `rustflags` is exported as `RUSTFLAGS` and is empty by default, which
+  leaves `build.rustflags` in the repo's cargo config in charge. A
+  `CARGO_BUILD_WARNINGS` or `RUSTFLAGS` the job already sets wins over both
+  inputs, and so does one an earlier call exported, so a second call in a job
+  cannot change them. Pass `build-warnings: ''` to leave it unset. The action
+  also sets `CARGO_INCREMENTAL=0`, `CARGO_TERM_COLOR=always` and the other
+  defaults of `setup-rust-toolchain`.
+- **No `rustup update`.** The org's workflows run
+  `rustup update --no-self-update stable` after installing; installing a named
+  channel already brings it to its latest release.
+- **Cache.** On by default, through `rust-cache`, keyed by the job; `cache-key`
+  adds to the key, `cache-shared-key` replaces it so jobs can share a cache, and
+  `cache-save-if: 'false'` restores without saving. `cache: 'false'` turns it
+  off, for a job that sets its own `rust-cache` step.
+
+### Inputs
+
+| Input               | Default | Meaning                                                                                 |
+| ------------------- | ------- | --------------------------------------------------------------------------------------- |
+| `toolchain`         | `''`    | Toolchain to install (`stable`, `nightly`, `1.95.0`). Empty follows the toolchain file. |
+| `components`        | `''`    | Comma-separated components, such as `rustfmt,clippy`.                                   |
+| `targets`           | `''`    | Comma-separated target triples.                                                         |
+| `build-warnings`    | `deny`  | `CARGO_BUILD_WARNINGS`: `deny`, `warn` or `allow`; empty leaves it unset.               |
+| `rustflags`         | `''`    | `RUSTFLAGS`; empty leaves it unset.                                                     |
+| `working-directory` | `.`     | Directory holding the toolchain file, and the workspace to cache.                       |
+| `cache`             | `true`  | Cache cargo with `rust-cache`.                                                          |
+| `cache-key`         | `''`    | Extra `rust-cache` key beside the job-based one.                                        |
+| `cache-shared-key`  | `''`    | `rust-cache` key used instead of the job-based one.                                     |
+| `cache-save-if`     | `true`  | `false` restores the cache and never saves it.                                          |
+
+### Outputs
+
+| Output          | Meaning                                                |
+| --------------- | ------------------------------------------------------ |
+| `rustc-version` | What `rustc --version` reports in `working-directory`. |
+| `cargo-version` | What `cargo --version` reports in `working-directory`. |
+
+```yaml
+clippy:
+  runs-on: ubuntu-latest
+  timeout-minutes: 15
+  steps:
+    - uses: actions/checkout@<sha> # vX.Y.Z
+      with:
+        persist-credentials: false
+    - uses: kryptic-sh/actions/rust-setup@v0.5.0
+      with:
+        components: clippy
+    - run: cargo clippy --all-targets --locked -- -D warnings
+```
+
+## miri
+
+Runs the repo's tests under Miri, which interprets them and reports undefined
+behaviour (an out-of-bounds read, a dangling reference, a data race) that a
+native run usually passes. It installs nightly with the `miri` component
+(through the same pinned `setup-rust-toolchain` as `rust-setup`), builds Miri's
+sysroot with `cargo miri setup`, and runs `cargo miri test`.
+
+- **One invocation per line of `tests`.** Each line is the arguments after
+  `cargo miri test`, split on whitespace (no quoting), with `--` handing the
+  rest to the test binary as cargo does. The org's workflows run Miri over part
+  of a crate (`--lib`, a package, `-- --skip sys::`, because Miri cannot run FFI
+  or start processes), and several of them need more than one command: for
+  example
+  ```yaml
+  tests: |
+    --lib -p crcbl-x11 -- --skip connection::tests::libxcb::
+    --tests -p crcbl-core -p crcbl-hal
+  ```
+  The first failing line stops the run. Left empty, `cargo miri test` runs once
+  over everything.
+- **Always on `+nightly`.** Every cargo call is `cargo +<toolchain> miri ...`,
+  which outranks both a repo's `rust-toolchain.toml` and `rustup override`, so a
+  pinned stable channel does not need `RUSTUP_TOOLCHAIN` set around the job. The
+  install step still sets a `rustup override` for `working-directory`, which
+  stays for the later steps of the job there (and for later jobs on a
+  self-hosted runner); it keeps rustup from installing the repo's own pinned
+  toolchain to answer a plain `rustc`.
+- **`miriflags`** is exported as `MIRIFLAGS`, for options such as
+  `-Zmiri-disable-isolation` (tests that read the clock or the environment) or
+  `-Zmiri-deterministic-floats`. Empty leaves the job's own `MIRIFLAGS`.
+- **Warnings.** The sysroot is built with `CARGO_BUILD_WARNINGS=warn` because
+  the manifest `cargo miri setup` generates carries a warning that `deny` would
+  fail; the tests run with `build-warnings`, `deny` by default.
+- Miri is slow, so it belongs in a scheduled or path-scoped job with a generous
+  `timeout-minutes`, not on every push.
+
+### Inputs
+
+| Input               | Default   | Meaning                                                                     |
+| ------------------- | --------- | --------------------------------------------------------------------------- |
+| `tests`             | `''`      | One `cargo miri test` argument list per line; empty runs it once with none. |
+| `miriflags`         | `''`      | Value for `MIRIFLAGS`; empty keeps the job's own.                           |
+| `toolchain`         | `nightly` | Toolchain to run Miri on; empty means `nightly`.                            |
+| `build-warnings`    | `deny`    | `CARGO_BUILD_WARNINGS` for the tests; the sysroot build always uses `warn`. |
+| `working-directory` | `.`       | Directory to run in: the workspace root, or a crate.                        |
+| `cache`             | `true`    | Cache cargo with `rust-cache`.                                              |
+| `cache-key`         | `''`      | Extra `rust-cache` key, to tell apart Miri jobs in one workflow.            |
+
+There are no outputs.
+
+```yaml
+miri:
+  runs-on: ubuntu-latest
+  timeout-minutes: 45
+  steps:
+    - uses: actions/checkout@<sha> # vX.Y.Z
+      with:
+        persist-credentials: false
+    - uses: kryptic-sh/actions/miri@v0.5.0
+      with:
+        miriflags: -Zmiri-disable-isolation
+        tests: |
+          --lib -- --skip sys::
+          --doc
+```
+
+## ci-verdict
+
+The last job of a workflow, the one branch protection requires: it reads the
+results of the jobs it `needs` and fails if any did not pass. It replaces the
+`CI result` and `tag-release status` jobs the org's workflows each carry a copy
+of.
+
+```yaml
+ci-result:
+  name: CI result
+  needs: [fmt, clippy, test]
+  if: always()
+  runs-on: ubuntu-latest
+  timeout-minutes: 5
+  steps:
+    - uses: kryptic-sh/actions/ci-verdict@v0.5.0
+      with:
+        needs: ${{ toJSON(needs) }}
+```
+
+- **`if: always()` on the job is required.** Without it, a failed `needs` job
+  skips this one, and a skipped required check reads as green. The caller sets
+  it, as with every job-level setting; no checkout is needed.
+- **`needs` carries every needed job's outputs**, because `toJSON(needs)` is the
+  whole context as one JSON object, and it reaches the script in one environment
+  variable. Linux limits a single variable to 128 KiB, past which the step
+  cannot start, so a needed job with big outputs can break the verdict while all
+  of them passed. Keep large data in artifacts, not job outputs, for jobs the
+  verdict needs. Exactly one JSON object is accepted.
+- **A job passes with `success`.** `failure`, `cancelled` and anything else
+  fail. **`skipped` fails too**, so a publish job skipped because a build before
+  it failed cannot read as a pass: that is what `tag-release status` does in the
+  org's workflows, and it is the stricter of the two behaviours they have
+  (`CI result` there lets any job but `changes` be skipped).
+- **`allow-skipped`** names the jobs that may be skipped, for jobs a path filter
+  turns off: `allow-skipped: 'docs fuzz'`, or `'*'` for every needed job, as the
+  org's `CI result` jobs do. A job in it that ran still has to succeed.
+  **`require-success`** names jobs that must succeed even under `'*'`, such as
+  the `changes` job that decides which others run: it being skipped would
+  otherwise skip everything after it and pass. The names are job ids, as in
+  `needs`.
+- **Names are checked.** A name in `allow-skipped` or `require-success` that is
+  not in `needs` fails the run, so a renamed job cannot leave a stale exception
+  behind. An empty `needs` fails too.
+- **The table** of jobs, results and verdicts is printed in the log and written
+  to the job's step summary.
+- It does not check that `needs` lists every job of the workflow, or that a
+  skipped job was skipped for the right reason. The tmxr-style check that a job
+  was skipped exactly when its paths did not change stays in the repo's own
+  script.
+
+### Inputs
+
+| Input             | Default | Meaning                                                                        |
+| ----------------- | ------- | ------------------------------------------------------------------------------ |
+| `needs`           | none    | Required: `toJSON(needs)` of the calling job.                                  |
+| `allow-skipped`   | `''`    | Whitespace-separated job ids that may be skipped, or `*` for every needed job. |
+| `require-success` | `''`    | Whitespace-separated job ids that must succeed even where `*` allows skipping. |
+
+There are no outputs: the action's own outcome is the verdict.
 
 ## Example: a library repo's release job
 
@@ -339,13 +562,19 @@ to be cut (it must have a `## [X.Y.Z]` section) with `dry-run: 'true'`.
 action: its script against a local crates.io stand-in
 (`tests/crates-publish.sh`), the changelog fixtures (`tests/github-release.sh`)
 or a fixture tarball built and installed in Alpine (`tests/alpine-apk.sh`), and
-the action itself in dry-run mode against `tests/fixtures/`. The check actions
-run on fixtures that pass and fixtures that fail (`tests/fixtures/checks/`: a
+the action itself in dry-run mode against `tests/fixtures/`. `rust-setup` is
+installed on a fixture that pins an older channel in `rust-toolchain.toml`, and
+must report that one, then be overridden by an input; `miri` runs on a fixture
+with undefined behaviour (`tests/fixtures/miri/ub`) that must fail with Miri's
+own message, and on a clean one; `ci-verdict` runs on a real `needs` of a
+succeeded and a skipped job and on synthetic ones. The check actions run on
+fixtures that pass and fixtures that fail (`tests/fixtures/checks/`: a
 disallowed licence, a lockfile pinning a crate with a RustSec advisory, an
 unused dependency), and a version that is not exact must be refused. The test
 scripts run locally too (`tests/alpine-apk.sh` needs docker and network;
 `tests/check-fixtures.sh [deny|audit|machete]` needs those tools on `PATH`, and
-network for the advisory database):
+network for the advisory database; `tests/miri-fixtures.sh` needs
+`rustup toolchain install nightly --component miri`):
 
 ```sh
 tests/crates-publish.sh
@@ -353,6 +582,11 @@ tests/github-release.sh
 tests/alpine-apk.sh
 tests/check-actions.sh
 tests/check-fixtures.sh
+tests/rust-actions.sh
+tests/ci-verdict.sh
+tests/miri-script.sh
+tests/warnings-fixture.sh deny   # needs cargo 1.97 or later
+tests/miri-fixtures.sh
 ```
 
 The plan and open decisions are in [`docs/plan/`](docs/plan/00-index.md) and

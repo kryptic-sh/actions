@@ -6,21 +6,6 @@ item ships, delete it here rather than marking it done (`CHANGELOG.md` and
 
 ## Next up (left at the 2026-12-13 wrap-up)
 
-- **Parked: `rust-setup`, `miri` and `ci-verdict` on branch
-  `wip-rust-setup-miri-verdict`.** Built and through one review; the coder was
-  stopped part way through the round-one fixes, so the branch is unreviewed in
-  its current state (`rust-setup/toolchain-notice.sh` was being replaced by
-  `resolve-toolchain.sh`). Round one found, still to confirm fixed:
-  `miri/run.sh` lets a stdin-reading test swallow the remaining `tests` lines
-  (run cargo with `</dev/null`); a `rust-toolchain.toml` naming a moving channel
-  is never updated (upstream runs
-  `rustup show active-toolchain || rustup toolchain install`); a toolchain file
-  above `working-directory` is overridden silently; plus nits (build-warnings
-  caveat in `action.yml`, a real warning-fails-build self-test, a
-  no-file-no-input self-test, miri's leftover `rustup override`, empty miri
-  `toolchain`, `verdict.sh` accepting concatenated JSON, a README note on
-  `needs` size, stale counts). Resume with a fresh coder and reviewer from the
-  branch; the full gate and a review round are owed before it lands.
 - **Migration wave 0 (plan 06):** hjkl is migrated (6fce91f) but its
   `rehearse-release` does not dry-run `alpine-apk` yet, unlike hodl and inbx;
   add the stub-tarball dry run, prerelease guard and workflow-level `APK_*` env
@@ -51,6 +36,20 @@ item ships, delete it here rather than marking it done (`CHANGELOG.md` and
 
 ## Coverage gaps
 
+- **`rust-setup` does not support a toolchain file naming a linked toolchain**
+  (`rustup toolchain link`): the named install of the resolved toolchain would
+  fail for a name rustup did not install. A `path` file is skipped already. Not
+  tried against a real linked toolchain; telling the two apart needs a rustup
+  command read from its docs, and no repo of ours links toolchains.
+- **The `rust-setup`, `miri` and `ci-verdict` self-tests get their verdict from
+  CI only.** `selftest-rust-setup-moving` simulates a runner with an old
+  `stable` by installing 1.85.0 with the file's components and targets, renaming
+  its directory to `stable-<host>` and deleting its update hash, so nothing is
+  missing and only the named install can move it; that arrangement of rustup's
+  internals is confirmed only by a CI run; `selftest-rust-setup-warnings` needs
+  cargo 1.97 or later. The action's bare `rustup toolchain install` has not been
+  run against a file whose channel is a `path` (it is skipped for those) or a
+  legacy one-line `rust-toolchain` file.
 - **`github-release` skips the tag-matches-`GITHUB_SHA` check in a dry run.**
   The CI self-test runs on a branch with no `v1.0.0` tag, so the check would
   fail it. Only a real run is guarded; decide whether a dry run should warn
@@ -133,3 +132,50 @@ item ships, delete it here rather than marking it done (`CHANGELOG.md` and
   migration:** infr and hjkl pin cargo-deny 0.19.7, crcbl pins cargo-deny 0.20.2
   and cargo-machete 0.9.2 (crcbl's cargo-audit pin, 0.23.0, matches the
   default). Their `deny.toml` files were calibrated against those versions.
+
+- **`miri`'s `CARGO_BUILD_WARNINGS=warn` for the sysroot build is taken from
+  crcbl's workflow**, which says `deny` fails it on a warning in cargo-miri's
+  generated manifest. Not reproduced here: the local runs had no `deny` set, and
+  no run has been made without the `warn`. It stays as cheap insurance.
+- **`miri` splits `tests` on whitespace with no quoting**, so a test filter
+  holding a space cannot be passed. No surveyed workflow needs one. `cargo miri`
+  runs on the one `toolchain` for every line, and the `--doc` case of rngr and
+  heapr (`cargo miri test --doc`) is a line like any other, not exercised by a
+  fixture.
+- **`ci-verdict` does not replace tmxr's `ci-result`**, whose script also checks
+  that a job was skipped exactly when `ci-scope.py` did not select it and that
+  `needs` equals the scope script's job list. `allow-skipped` cannot say
+  "skipped if and only if"; that check stays in tmxr, krypt and pikr's own
+  scripts until a decision on whether the action should take a per-job
+  expectation (the `run` object their scope script prints). Their
+  `tag-release status` jobs migrate as they are.
+- **This repo's own `ci-result` keeps its inline `jq`** instead of
+  `uses: ./ci-verdict`. It is the gate the `ci-verdict` self-test reports to, so
+  a verdict action that wrongly passed everything would pass over its own
+  failing self-test; the gate must not run the code under test.
+- **`ci-verdict`'s `failure` and `cancelled` results are exercised only on
+  synthetic `needs`** in the CI self-test; a real run must stay green, so only
+  `success` and `skipped` come from real jobs.
+- **Miri's output is matched on `Undefined Behavior`**
+  (`tests/miri-fixtures.sh`). A future nightly that rewords that heading fails
+  the self-test on its reason check, loudly, and the string is the one thing to
+  update.
+
+## Considered and declined
+
+- **`miri` keeps the `rustup override` that `setup-rust-toolchain` sets in
+  `working-directory`.** Declined to remove it with `override: 'false'`: every
+  cargo call is `+<toolchain>` anyway, but the install action's later steps and
+  `rust-cache` run `rustc` there, and with a repo `rust-toolchain.toml` and no
+  override rustup 1.29.3 downloads the repo's pinned toolchain to answer (seen
+  locally with `rustc --version` in a directory pinning an uninstalled channel).
+  The override is documented in the README and changelog instead. Revisit if
+  upstream gains a way to skip those steps.
+- **`rust-setup` does not parse the channel out of the toolchain file.** An
+  earlier draft classified a channel as moving or pinned in shell (and missed
+  single quotes and `1.85-<host>`). The action instead asks rustup: a bare
+  `rustup toolchain install` for the file's components and targets (it keeps an
+  installed channel as it is), then a named install of what
+  `rustup show active-toolchain` resolved, which always syncs the channel. No
+  parser is needed; the cost is one more rustup call for an exact version, which
+  is expected to be a cheap no-op and has not been timed.

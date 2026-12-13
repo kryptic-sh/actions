@@ -8,6 +8,48 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- `rust-setup`: installs a Rust toolchain and caches cargo, through
+  `actions-rust-lang/setup-rust-toolchain` pinned by sha. With no `toolchain`
+  input it installs what the nearest `rust-toolchain.toml` (or `rust-toolchain`)
+  at or above `working-directory` names, up to the workspace, and `stable` when
+  there is none; an input wins over both, and the log says which of the three
+  won, which ends the habit of passing `toolchain: stable` over a pinned
+  channel. The input applies inside `working-directory` only. A file is
+  installed by a bare `rustup toolchain install`, which adds its components and
+  targets, followed by a named install of the toolchain rustup resolved, which
+  syncs the channel, so a moving one (`stable`, `beta`, `nightly`, `1.85`) is
+  brought up to date, not left at a runner's older preinstalled one. A
+  `RUSTUP_TOOLCHAIN` set in the job outranks all of it, and the action warns. An
+  input, or no file, leaves a `rustup override` for `working-directory` that
+  stays for later steps (and later jobs on a self-hosted runner). Inputs:
+  `toolchain`, `components`, `targets`, `build-warnings`
+  (`CARGO_BUILD_WARNINGS`, default `deny`; cargo 1.97 and later honour it),
+  `rustflags` (`RUSTFLAGS`, default unset), `working-directory`, `cache` and
+  `cache-key`, `cache-shared-key` and `cache-save-if` for `rust-cache`. Outputs:
+  `rustc-version` and `cargo-version`.
+- `miri`: installs nightly with the `miri` component, builds Miri's sysroot and
+  runs `cargo miri test`, always as `cargo +<toolchain>` so a repo's
+  `rust-toolchain.toml` cannot override the channel. `tests` holds one
+  `cargo miri test` argument list per line (a `--` hands the rest to the test
+  binary, as for `--skip sys::`), the first failing line stops the run, and
+  empty runs it once over everything; cargo is run with no stdin, so a test that
+  reads it cannot swallow the lines after its own. `miriflags` sets `MIRIFLAGS`;
+  `toolchain` (default `nightly`, also when empty; it leaves a `rustup override`
+  for `working-directory` that stays for later steps), `build-warnings`,
+  `working-directory`, `cache` and `cache-key` are the other inputs. The sysroot
+  is built with `CARGO_BUILD_WARNINGS=warn`. There are no outputs.
+- `ci-verdict`: gives one verdict on a workflow's `toJSON(needs)`, replacing the
+  `CI result` and `tag-release status` jobs the repos each copy. A needed job
+  passes with `success`; `failure`, `cancelled` and `skipped` fail, so a job
+  skipped after an earlier failure cannot read as green. `allow-skipped` lists
+  the job ids that may be skipped (or `*` for all of them) and `require-success`
+  the ones that must succeed even then, such as `changes`. A name in either list
+  that is not among the needed jobs fails, and so does an empty `needs`. The
+  results are printed as a table and written to the step summary. `needs` must
+  be exactly one JSON object. The calling job still needs `if: always()`.
+
 ## [0.4.0] - 2026-12-13
 
 ### Changed

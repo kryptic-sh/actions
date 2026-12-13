@@ -1,0 +1,126 @@
+name: rust-setup
+description: >-
+  Install a Rust toolchain and cache cargo's registry and target directory. With
+  no `toolchain` input it follows the repository's rust-toolchain.toml, so a
+  pinned channel is the one CI tests.
+author: kryptic-sh
+
+inputs:
+  toolchain:
+    description: >-
+      Toolchain to install, as rustup names it (`stable`, `nightly`, `1.95.0`).
+      The first that exists wins, and the log says which: this input, then the
+      nearest rust-toolchain.toml (or rust-toolchain) in `working-directory` or
+      a parent up to the workspace, then `stable`. A file's channel is
+      synced to its latest release first, so a moving one such as `stable` is
+      not left at a runner's older preinstalled release.
+    required: false
+    default: ''
+  components:
+    description: Comma-separated components to add, such as `rustfmt,clippy`.
+    required: false
+    default: ''
+  targets:
+    description: Comma-separated target triples to add.
+    required: false
+    default: ''
+  build-warnings:
+    description: >-
+      Value for `CARGO_BUILD_WARNINGS`: `deny` fails a build that has a warning,
+      `warn` and `allow` do not. Empty leaves it unset. Cargo 1.97 and later
+      honour it; an older cargo ignores it, so there a warning never fails the
+      build. A `CARGO_BUILD_WARNINGS` the job already sets wins over this input.
+    required: false
+    default: deny
+  rustflags:
+    description: >-
+      Value for `RUSTFLAGS`. Empty leaves it unset, so `build.rustflags` in the
+      repo's cargo config still applies. A `RUSTFLAGS` the job already sets
+      wins.
+    required: false
+    default: ''
+  working-directory:
+    description: >-
+      Directory the cargo workspace is in: it is cached, and the toolchain file
+      is looked for in it and its parents.
+    required: false
+    default: '.'
+  cache:
+    description: Cache cargo's registry and target directory with rust-cache.
+    required: false
+    default: 'true'
+  cache-key:
+    description: >-
+      Extra rust-cache key beside the one made from the job, to tell apart jobs
+      that would otherwise share it.
+    required: false
+    default: ''
+  cache-shared-key:
+    description: >-
+      rust-cache key used instead of the job-based one, to share a cache between
+      jobs.
+    required: false
+    default: ''
+  cache-save-if:
+    description: >-
+      Whether the cache is saved, `true` or `false`. `false` only restores it.
+    required: false
+    default: 'true'
+
+outputs:
+  rustc-version:
+    description: What `rustc --version` reports in `working-directory`.
+    value: ${{ steps.install.outputs.rustc-version }}
+  cargo-version:
+    description: What `cargo --version` reports in `working-directory`.
+    value: ${{ steps.install.outputs.cargo-version }}
+
+runs:
+  using: composite
+  steps:
+    - id: resolve
+      shell: bash
+      env:
+        INPUT_TOOLCHAIN: ${{ inputs.toolchain }}
+        INPUT_WORKING_DIRECTORY: ${{ inputs.working-directory }}
+      run: bash "${{ github.action_path }}/resolve-toolchain.sh"
+    # The toolchain file is installed here, by rustup itself, in two steps.
+    # A bare install reads the file and adds its components and targets, but
+    # leaves an already installed channel as it is ("using existing install").
+    # A named install of whatever rustup resolved always syncs the channel, so
+    # a runner's older preinstalled stable is not the one tested and the cache
+    # key made later is the compiler that gets used; no parsing of the file is
+    # needed. setup-rust-toolchain itself installs the file's toolchain only
+    # when it is missing. Skipped without rustup: setup-rust-toolchain then
+    # installs it.
+    - if: steps.resolve.outputs.file != ''
+      shell: bash
+      working-directory: ${{ steps.resolve.outputs.src-dir }}
+      run: |
+        set -o pipefail
+        if command -v rustup >/dev/null; then
+          rustup toolchain install --no-self-update
+          name=$(rustup show active-toolchain | cut -d ' ' -f 1) || name=
+          if [ -z "$name" ]; then
+            echo "::error::rustup could not name the toolchain the file selects"
+            exit 1
+          fi
+          rustup toolchain install --no-self-update "$name"
+        fi
+    # `toolchain` is passed through empty on purpose, and `rust-src-dir` is
+    # where its file is: setup-rust-toolchain then installs what the file
+    # names, and only a value overrides it.
+    - id: install
+      uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      with:
+        toolchain: ${{ inputs.toolchain }}
+        components: ${{ inputs.components }}
+        target: ${{ inputs.targets }}
+        build-warnings: ${{ inputs.build-warnings }}
+        rustflags: ${{ inputs.rustflags }}
+        rust-src-dir: ${{ steps.resolve.outputs.src-dir }}
+        cache-workspaces: ${{ inputs.working-directory }}
+        cache: ${{ inputs.cache }}
+        cache-key: ${{ inputs.cache-key }}
+        cache-shared-key: ${{ inputs.cache-shared-key }}
+        cache-save-if: ${{ inputs.cache-save-if }}

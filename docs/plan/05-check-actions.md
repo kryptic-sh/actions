@@ -15,7 +15,8 @@ Taken from infr's and crcbl's cron, the most hardened copies in the survey.
 fmt, clippy and the test runs stay in each repo: their flags differ and the
 steps are a line each.
 
-Remaining: `rust-setup`, `miri` and `ci-verdict`.
+`rust-setup`, `miri` and `ci-verdict` are built, self-tested in CI and awaiting
+the v0.5.0 tag.
 
 Done when each has a self-test that is shown to go red (a fixture with an
 advisory, an unused dependency, a miri UB case, a failed `needs` entry), and
