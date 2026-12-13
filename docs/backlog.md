@@ -28,24 +28,26 @@ item ships, delete it here rather than marking it done (`CHANGELOG.md` and
   `cargo-deny` from new advisories (see their backlogs). sqeel is parked on
   `wip-shared-actions` in its repo. infr was told about v0.2.0 and v0.3.0; tell
   it about each later tag.
-
-## Decisions for the owner
-
-- **The `release` environment does not protect the secrets.** Repo- and
-  org-level secrets reach every job; the environment's `v*` tag policy only
-  decides which jobs count as deployments. Real protection means environment
-  secrets in each repo's `release` environment, which pulls against keeping them
-  at org level.
-- **sqeel: put the libraries on `version.workspace = true`?** That avoids
-  unbumped-crate publishes entirely but changes sqeel-config's and the other
-  libraries' version numbers.
-
-- **Repo-level secrets shadow the org's.** `CARGO_REGISTRY_TOKEN`,
-  `AUR_SSH_KEY`, `BREW_SSH_KEY` and `SCOOP_SSH_KEY` exist as org secrets visible
-  to all repos, and a repo secret of the same name wins over them. A migrated
-  repo uses the org value only once its own copy is deleted. Secret values
-  cannot be read back to compare, so deleting a repo's copy is the owner's call,
-  repo by repo, once a release has proven the org value works.
+- **sqeel: move its crates to `version.workspace = true`.** Decided by the owner
+  (it avoids unbumped-crate publishes entirely, at the cost of changing
+  sqeel-config's and the other libraries' version numbers). To be done in sqeel
+  alongside its migration onto v0.4.0.
+- **Publish secrets move into each repo's `release` environment.** Decided by
+  the owner: repo- and org-level secrets reach every job, and the environment's
+  `v*` tag policy only decides which jobs count as deployments, so only
+  environment secrets protect them. The owner sets the values, which cannot be
+  read back: `gh secret set <NAME> --env release -R kryptic-sh/<repo>`. gatr,
+  grft, hrdr, hudr, hjkl and sqeel (each has a `release` environment today) need
+  `AUR_SSH_KEY`, `BREW_SSH_KEY`, `SCOOP_SSH_KEY` and `CARGO_REGISTRY_TOKEN`;
+  hodl and inbx need `AUR_SSH_KEY` and `BREW_SSH_KEY`. Other repos get theirs
+  when they migrate. An environment secret takes precedence over a repo secret
+  and over an org secret of the same name (the org's `CARGO_REGISTRY_TOKEN`,
+  `AUR_SSH_KEY`, `BREW_SSH_KEY` and `SCOOP_SSH_KEY` are visible to all repos,
+  and a repo secret of the same name wins over them), so a repo uses its
+  environment value once it is set. Deleting or narrowing the repo- and
+  org-level copies afterwards is a separate destructive step that needs the
+  owner's go-ahead; values cannot be read back to compare, so do it repo by repo
+  once a release has proven the environment value works.
 
 ## Coverage gaps
 
@@ -73,7 +75,11 @@ item ships, delete it here rather than marking it done (`CHANGELOG.md` and
 - `crates-publish`'s real publish path is tested against a `cargo publish` shim
   and a local index, never crates.io. The index and API URLs are overridable by
   the test-only `CRATES_PUBLISH_TEST_INDEX_URL` and
-  `CRATES_PUBLISH_TEST_API_URL`, honoured for localhost URLs only.
+  `CRATES_PUBLISH_TEST_API_URL`, and the download URL by
+  `CRATES_PUBLISH_TEST_DOWNLOAD_URL`, all honoured for localhost URLs only. The
+  download from the real static.crates.io and the comparison with a real
+  cargo-packed crate are exercised only against a local server in the tests; one
+  manual run against live crates.io (sqeel-config 0.4.0) matched.
 - actionlint does not read `action.yml` files, so the composite actions' own
   YAML is covered only by the self-tests running them.
 - The self-tests query crates.io read-only for the fixture crate names

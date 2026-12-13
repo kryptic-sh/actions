@@ -8,6 +8,19 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-13
+
+### Changed
+
+- `crates-publish` dry run: it now packages every crate and compares each
+  version already on crates.io by content (see Fixed below), instead of leaving
+  it out unexamined. When some crate is not on crates.io yet (a release
+  candidate), a changed-but-unbumped published crate fails the dry run, so
+  `rehearse-release` catches it before the release. When every crate is
+  published (between cuts, as versions are bumped only at a release), it only
+  warns, naming the crate and files, and passes. Published crates are still not
+  rehearsed and not listed in `rehearsed`.
+
 ### Fixed
 
 - `crates-publish`: a crate whose version was not bumped no longer stops a real
@@ -21,14 +34,6 @@ and this project adheres to
   comparison that cannot be completed (failed download, unpack or `diff`) fails.
   `Cargo.toml` is compared as packaged, so a difference there fails even when
   only another cargo version caused it; the error says so.
-- `crates-publish` dry run: it now packages every crate and compares each
-  version already on crates.io the same way, instead of leaving it out
-  unexamined. When some crate is not on crates.io yet (a release candidate), a
-  changed-but-unbumped published crate fails the dry run, so `rehearse-release`
-  catches it before the release. When every crate is published (between cuts, as
-  versions are bumped only at a release), it only warns, naming the crate and
-  files, and passes. Unchanged published crates are still not rehearsed and not
-  listed in `rehearsed`.
 
 ## [0.3.0] - 2026-12-13
 
@@ -125,7 +130,8 @@ and this project adheres to
   not expanded), `token` (default `github.token`, needs contents write),
   `overwrite`, `dry-run` (print the body and file list, create nothing).
 
-[Unreleased]: https://github.com/kryptic-sh/actions/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/kryptic-sh/actions/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/kryptic-sh/actions/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/kryptic-sh/actions/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/kryptic-sh/actions/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/kryptic-sh/actions/compare/v0.1.0...v0.1.1

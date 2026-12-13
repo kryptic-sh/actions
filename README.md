@@ -74,11 +74,11 @@ published ones:
   a `::warning::` naming the crate and the files, and the dry run passes, so a
   push to the default branch stays green. A real run would fail.
 
-A published crate that is unchanged has nothing to rehearse: the dry run reports
-it with a `::notice::` and leaves it out. A dependent of such a crate resolves
-it from crates.io, as cargo does. A yanked version still fails, and when every
-crate is published the dry run succeeds with nothing rehearsed (`order` still
-lists them).
+A published crate has nothing to rehearse: the dry run reports it with a
+`::notice::` and leaves it out. A dependent of such a crate resolves it from
+crates.io, as cargo does. A yanked version still fails, and when every crate is
+published the dry run succeeds with nothing rehearsed (`order` still lists
+them).
 
 A crate added between cuts and not yet published makes every push a release
 candidate, so any published crate changed since the last cut fails the rehearsal
@@ -213,7 +213,7 @@ alpine:
   permissions:
     contents: write
   steps:
-    - uses: kryptic-sh/actions/alpine-apk@v0.3.0
+    - uses: kryptic-sh/actions/alpine-apk@v0.4.0
       with:
         description: A tmux-style terminal multiplexer
         license: MIT
@@ -274,9 +274,9 @@ deps:
     - uses: actions/checkout@<sha> # vX.Y.Z
       with:
         persist-credentials: false
-    - uses: kryptic-sh/actions/cargo-deny@v0.3.0
-    - uses: kryptic-sh/actions/cargo-audit@v0.3.0
-    - uses: kryptic-sh/actions/machete@v0.3.0
+    - uses: kryptic-sh/actions/cargo-deny@v0.4.0
+    - uses: kryptic-sh/actions/cargo-audit@v0.4.0
+    - uses: kryptic-sh/actions/machete@v0.4.0
 ```
 
 The three actions call the scripts in `lib/` through a relative path, so a
@@ -298,12 +298,12 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@<sha> # vX.Y.Z
-      - uses: kryptic-sh/actions/github-release@v0.3.0
+      - uses: kryptic-sh/actions/github-release@v0.4.0
         with:
           files: |
             dist/*.tar.gz
             dist/SHA256SUMS
-      - uses: kryptic-sh/actions/crates-publish@v0.3.0
+      - uses: kryptic-sh/actions/crates-publish@v0.4.0
         with:
           token: ${{ secrets.CARGO_REGISTRY_TOKEN }}
 ```
@@ -325,7 +325,7 @@ rehearse-release:
     contents: read
   steps:
     - uses: actions/checkout@<sha> # vX.Y.Z
-    - uses: kryptic-sh/actions/crates-publish@v0.3.0
+    - uses: kryptic-sh/actions/crates-publish@v0.4.0
       with:
         dry-run: 'true'
 ```
