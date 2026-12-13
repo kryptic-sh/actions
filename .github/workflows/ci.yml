@@ -42,9 +42,10 @@ jobs:
           persist-credentials: false
       - name: Check every script
         run:
-          shellcheck alpine-apk/*.sh ci-verdict/*.sh crates-publish/*.sh
-          github-release/*.sh miri/*.sh rust-setup/*.sh lib/*.sh tests/*.sh
-          tests/fixtures/alpine-apk/*.sh tests/fixtures/alpine-apk/fixtool
+          shellcheck alpine-apk/*.sh aur-bin/*.sh ci-verdict/*.sh
+          crates-publish/*.sh github-release/*.sh miri/*.sh rust-setup/*.sh
+          lib/*.sh tests/*.sh tests/fixtures/alpine-apk/*.sh
+          tests/fixtures/alpine-apk/fixtool
           tests/fixtures/alpine-apk/fixtool-extra
 
   # The script's own logic against a local crates.io stand-in: ordering,
@@ -83,6 +84,19 @@ jobs:
         with:
           persist-credentials: false
       - run: tests/alpine-apk.sh
+
+  # Renders the generated PKGBUILD against tmxr's own template, runs a real Arch
+  # container on a generated and a template PKGBUILD, and pushes to a local bare
+  # repository standing in for the AUR.
+  test-aur-bin-script:
+    name: test aur-bin script
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: tests/aur-bin.sh
 
   # The helpers cargo-deny, cargo-audit and machete share, and the version
   # each action pins. The tools themselves run in the self-tests below.
@@ -345,6 +359,214 @@ jobs:
           test "$NOTARBALL" = failure
           test "$BADTEMPLATE" = failure
           test "$NOTAG" = failure
+
+  # The action as a caller runs it, in dry-run mode: a generated and a template
+  # PKGBUILD, and a generated one for an x86_64-only release, written to .SRCINFO
+  # by makepkg in the Arch container, against the fixture release's .sha256
+  # files served locally.
+  selftest-aur-bin:
+    name: self-test aur-bin (${{ matrix.mode }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [generated, template, x86_64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Serve the fixture release's checksums
+        run: |
+          port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+          nohup python3 -m http.server "$port" --bind 127.0.0.1 \
+            --directory tests/fixtures/aur-bin/assets >"$RUNNER_TEMP/server.log" 2>&1 &
+          for _ in $(seq 50); do
+            curl -fsS -o /dev/null "http://127.0.0.1:${port}/" && break
+            sleep 0.1
+          done
+          curl -fsS -o /dev/null "http://127.0.0.1:${port}/"
+          echo "AUR_BIN_TEST_BASE_URL=http://127.0.0.1:${port}" >>"$GITHUB_ENV"
+      - id: generated
+        if: matrix.mode == 'generated'
+        uses: ./aur-bin
+        with:
+          name: fixtool
+          tag: v1.0.0
+          description: The aur-bin action's fixture
+          license: MIT Apache-2.0
+          maintainer: Fixture <fixture at kryptic dot sh>
+          binaries: fixtool fixtool-extra
+          depends: glibc
+          optdepends: 'vulkan-driver: a Vulkan driver'
+          completions: 'true'
+          man: 'true'
+          pkgrel: '3'
+          dry-run: 'true'
+      # Version 5.0.0 has no aarch64 checksum, so this fails unless arches is
+      # honoured.
+      - id: x86
+        if: matrix.mode == 'x86_64'
+        uses: ./aur-bin
+        with:
+          name: fixtool
+          tag: v5.0.0
+          description: The aur-bin action's fixture
+          license: MIT
+          arches: x86_64
+          dry-run: 'true'
+      - id: template
+        if: matrix.mode == 'template'
+        uses: ./aur-bin
+        with:
+          name: fixtool
+          tag: v1.0.0
+          template: tests/fixtures/aur-bin/template/PKGBUILD-bin.in
+          files:
+            tests/fixtures/aur-bin/template/LICENSE
+            tests/fixtures/aur-bin/template/fixtool-bin.install
+          dry-run: 'true'
+      - name: Check what was rendered
+        env:
+          MODE: ${{ matrix.mode }}
+          WANT_VERSION: ${{ matrix.mode == 'x86_64' && '5.0.0' || '1.0.0' }}
+          DIRECTORY:
+            ${{ steps.generated.outputs.directory ||
+            steps.template.outputs.directory || steps.x86.outputs.directory }}
+          PKGNAME:
+            ${{ steps.generated.outputs.pkgname ||
+            steps.template.outputs.pkgname || steps.x86.outputs.pkgname }}
+          PKGVER:
+            ${{ steps.generated.outputs.pkgver || steps.template.outputs.pkgver
+            || steps.x86.outputs.pkgver }}
+          PUSHED:
+            ${{ steps.generated.outputs.pushed || steps.template.outputs.pushed
+            || steps.x86.outputs.pushed }}
+        run: |
+          test "$PKGNAME" = fixtool-bin
+          test "$PKGVER" = "$WANT_VERSION"
+          test "$PUSHED" = false
+          tests/aur-bin-verify.sh "$MODE" "$DIRECTORY"
+
+  selftest-aur-bin-refusals:
+    name: self-test aur-bin refusals
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Serve the fixture release's checksums
+        run: |
+          port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+          nohup python3 -m http.server "$port" --bind 127.0.0.1 \
+            --directory tests/fixtures/aur-bin/assets >"$RUNNER_TEMP/server.log" 2>&1 &
+          for _ in $(seq 50); do
+            curl -fsS -o /dev/null "http://127.0.0.1:${port}/" && break
+            sleep 0.1
+          done
+          curl -fsS -o /dev/null "http://127.0.0.1:${port}/"
+          echo "AUR_BIN_TEST_BASE_URL=http://127.0.0.1:${port}" >>"$GITHUB_ENV"
+      # The reasons are asserted by tests/aur-bin.sh; here only that each is
+      # refused through the action as a caller runs it.
+      - id: notag
+        continue-on-error: true
+        uses: ./aur-bin
+        with:
+          name: fixtool
+          tag: '1.0.0'
+          description: fixture
+          license: MIT
+          ssh-key: unused
+      - id: nochecksum
+        continue-on-error: true
+        uses: ./aur-bin
+        with:
+          name: fixtool
+          tag: v5.0.0
+          description: fixture
+          license: MIT
+          dry-run: 'true'
+      - id: emptychecksum
+        continue-on-error: true
+        uses: ./aur-bin
+        with:
+          name: fixtool
+          tag: v2.0.0
+          description: fixture
+          license: MIT
+          dry-run: 'true'
+      - id: badtemplate
+        continue-on-error: true
+        uses: ./aur-bin
+        with:
+          name: fixtool
+          tag: v1.0.0
+          template: tests/fixtures/aur-bin/template-bad/PKGBUILD-bin.in
+          dry-run: 'true'
+      - id: staletemplate
+        continue-on-error: true
+        uses: ./aur-bin
+        with:
+          name: fixtool
+          tag: v1.0.0
+          template: tests/fixtures/aur-bin/template-stale/PKGBUILD-bin.in
+          dry-run: 'true'
+      # A real run with no key renders, then refuses to push: the empty key is
+      # what keeps this step from reaching the AUR.
+      - id: nokey
+        continue-on-error: true
+        uses: ./aur-bin
+        with:
+          name: fixtool
+          tag: v1.0.0
+          description: fixture
+          license: MIT
+          ssh-key: ''
+      # Controls: the same inputs as the two refusals that fail late, with what
+      # makes them fail taken away. A registry or network failure fails these
+      # too, so the refusals above cannot pass for that reason alone.
+      - id: nokeycontrol
+        continue-on-error: true
+        uses: ./aur-bin
+        with:
+          name: fixtool
+          tag: v1.0.0
+          description: fixture
+          license: MIT
+          dry-run: 'true'
+      - id: stalecontrol
+        continue-on-error: true
+        uses: ./aur-bin
+        with:
+          name: fixtool
+          tag: v1.0.0
+          template: tests/fixtures/aur-bin/template/PKGBUILD-bin.in
+          files:
+            tests/fixtures/aur-bin/template/LICENSE
+            tests/fixtures/aur-bin/template/fixtool-bin.install
+          dry-run: 'true'
+      - name: Check each was refused
+        env:
+          NOTAG: ${{ steps.notag.outcome }}
+          NOCHECKSUM: ${{ steps.nochecksum.outcome }}
+          EMPTYCHECKSUM: ${{ steps.emptychecksum.outcome }}
+          BADTEMPLATE: ${{ steps.badtemplate.outcome }}
+          STALETEMPLATE: ${{ steps.staletemplate.outcome }}
+          NOKEY: ${{ steps.nokey.outcome }}
+          NOKEY_PUSHED: ${{ steps.nokey.outputs.pushed }}
+          NOKEYCONTROL: ${{ steps.nokeycontrol.outcome }}
+          STALECONTROL: ${{ steps.stalecontrol.outcome }}
+        run: |
+          test "$NOTAG" = failure
+          test "$NOCHECKSUM" = failure
+          test "$EMPTYCHECKSUM" = failure
+          test "$BADTEMPLATE" = failure
+          test "$STALETEMPLATE" = failure
+          test "$NOKEY" = failure
+          test "$NOKEY_PUSHED" != true
+          test "$NOKEYCONTROL" = success
+          test "$STALECONTROL" = success
 
   # The pinned cargo-deny installed as a caller gets it: passing on a clean
   # fixture, failing on a licence its deny.toml does not allow, and refusing a
@@ -861,6 +1083,7 @@ jobs:
       - test-crates-publish-script
       - test-github-release-script
       - test-alpine-apk-script
+      - test-aur-bin-script
       - test-check-actions-script
       - test-rust-actions-script
       - test-miri-script
@@ -869,6 +1092,8 @@ jobs:
       - selftest-github-release
       - selftest-alpine-apk
       - selftest-alpine-apk-refusals
+      - selftest-aur-bin
+      - selftest-aur-bin-refusals
       - selftest-cargo-deny
       - selftest-cargo-audit
       - selftest-machete

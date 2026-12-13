@@ -1,0 +1,21 @@
+# Maintainer: kryptic.sh <hello at kryptic dot sh>
+pkgname=fixtool-bin
+_pkgname=fixtool
+pkgver={VERSION}
+pkgrel=2
+pkgdesc="The aur-bin action's template fixture"
+arch=('x86_64' 'aarch64')
+url="https://github.com/kryptic-sh/actions"
+license=('MIT')
+provides=("$_pkgname=$pkgver")
+conflicts=("$_pkgname")
+
+source_x86_64=("fixtool-v${pkgver}-x86_64-unknown-linux-musl.tar.gz::https://github.com/kryptic-sh/actions/releases/download/v${pkgver}/fixtool-v${pkgver}-x86_64-unknown-linux-musl.tar.gz")
+source_aarch64=("fixtool-v${pkgver}-aarch64-unknown-linux-gnu.tar.gz::https://github.com/kryptic-sh/actions/releases/download/v${pkgver}/fixtool-v${pkgver}-aarch64-unknown-linux-gnu.tar.gz")
+sha256sums_x86_64=('{SHA256_X86_64}')
+sha256sums_aarch64=('{SHA256_AARCH64}')
+
+package() {
+    install -Dm755 "$srcdir/fixtool" "$pkgdir/usr/bin/fixtool"
+    install -Dm644 "$srcdir/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

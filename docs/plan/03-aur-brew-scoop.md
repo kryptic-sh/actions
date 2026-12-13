@@ -4,8 +4,9 @@ One action per channel, each generating its package file from inputs (name,
 version, description, homepage, licence, binaries, release assets and their
 checksums), with a `template` input for a repo's own `pkg/*` file instead.
 
-- `aur-bin`: renders `PKGBUILD` and `.SRCINFO` in an Arch container run by the
-  action (`pacman -Syu`, never `-Sy`), and pushes to
+- `aur-bin` (built, awaiting its tag): renders `PKGBUILD` and `.SRCINFO` in an
+  Arch container run by the action (keyring refresh, then `pacman -Su`, never
+  `-Sy` alone), for `x86_64` and `aarch64` or either, and pushes to
   `aur.archlinux.org/<name>-bin.git` with an SSH key input.
 - `brew-tap`: renders the formula and pushes it to `kryptic-sh/homebrew-tap`
   with an SSH key input.

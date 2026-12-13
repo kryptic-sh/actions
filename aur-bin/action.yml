@@ -1,0 +1,186 @@
+name: aur-bin
+description: >-
+  Render a release's PKGBUILD and .SRCINFO for the AUR's `<name>-bin` package,
+  check them in an Arch container, and push them to the AUR.
+author: kryptic-sh
+inputs:
+  ssh-key:
+    description: >-
+      Private key of an AUR account that maintains the package, from a secret
+      (the AUR_SSH_KEY of the release environment). Needed unless dry-run is
+      true.
+    required: false
+    default: ''
+  name:
+    description: >-
+      Upstream name, as the release assets are named. The AUR package is
+      `<name>-bin`. Default is the repository's name.
+    required: false
+    default: ''
+  version:
+    description: >-
+      Package version, digits and letters with . _ and + (no hyphen). Default is
+      the tag without its v. A real run requires it to match the tag.
+    required: false
+    default: ''
+  tag:
+    description: The release tag, vX.Y.Z.
+    required: false
+    default: ${{ github.ref_name }}
+  description:
+    description: One-line package description. Required unless template is set.
+    required: false
+    default: ''
+  url:
+    description: Package homepage. Default is the repository's URL.
+    required: false
+    default: ''
+  license:
+    description: >-
+      Whitespace-separated SPDX identifiers (an Arch license array). Required
+      unless template is set.
+    required: false
+    default: ''
+  maintainer:
+    description: The `# Maintainer:` header of the generated PKGBUILD.
+    required: false
+    default: kryptic.sh <hello at kryptic dot sh>
+  binaries:
+    description: >-
+      Whitespace-separated binaries in the tarball to install in /usr/bin.
+      Default is the package name.
+    required: false
+    default: ''
+  depends:
+    description: >-
+      Whitespace-separated Arch packages needed at run time, each with an
+      optional version constraint (`glibc>=2.39`).
+    required: false
+    default: ''
+  optdepends:
+    description: >-
+      Optional dependencies, one `package: reason` per line.
+    required: false
+    default: ''
+  completions:
+    description: >-
+      Install bash, zsh and fish completions from `<name> --completions
+      <shell>`.
+    required: false
+    default: 'false'
+  man:
+    description: Install the man page from `<name> --man`.
+    required: false
+    default: 'false'
+  pkgrel:
+    description: >-
+      The generated PKGBUILD's pkgrel. A template sets its own.
+    required: false
+    default: '1'
+  asset:
+    description: >-
+      Release asset name, with {NAME}, {VERSION} and {ARCH} (x86_64 or aarch64)
+      filled in, one tarball per architecture. Each has a `.sha256` asset beside
+      it.
+    required: false
+    default: '{NAME}-v{VERSION}-{ARCH}-unknown-linux-gnu.tar.gz'
+  arches:
+    description: >-
+      Whitespace-separated architectures the release ships a tarball and
+      `.sha256` for: x86_64, aarch64 or both. A template holds a {SHA256_<ARCH>}
+      placeholder for each of them and for no other.
+    required: false
+    default: x86_64 aarch64
+  template:
+    description: >-
+      Path of a repo's PKGBUILD-bin.in, used instead of generating a PKGBUILD.
+      {VERSION} and a {SHA256_X86_64} or {SHA256_AARCH64} for each of arches are
+      filled in; any other {PLACEHOLDER} fails the action.
+    required: false
+    default: ''
+  files:
+    description: >-
+      Whitespace-separated files that go beside the PKGBUILD and into the AUR
+      repository: the LICENSE, a .gitignore, an `install=` script the template
+      names.
+    required: false
+    default: ''
+  image:
+    description: >-
+      Arch image .SRCINFO is written in, pinned by digest. The container
+      refreshes the keyring and upgrades everything first, so an old image still
+      verifies current packages.
+    required: false
+    default: archlinux:base-devel@sha256:4ae23828f35c51930f5c86bb48832100e371907cd9762bd1a1ff5dcee6dae062
+  dry-run:
+    description: >-
+      Render and check the PKGBUILD and .SRCINFO, downloading the .sha256 files,
+      and push nothing.
+    required: false
+    default: 'false'
+
+outputs:
+  pkgname:
+    description: The AUR package, always `<name>-bin`.
+    value: ${{ steps.render.outputs.pkgname }}
+  pkgver:
+    description: The version in the .SRCINFO.
+    value: ${{ steps.render.outputs.pkgver }}
+  pkgrel:
+    description: The release number in the .SRCINFO.
+    value: ${{ steps.render.outputs.pkgrel }}
+  directory:
+    description: >-
+      Absolute path of the directory the files were rendered into, under the
+      runner's temp directory.
+    value: ${{ steps.render.outputs.directory }}
+  pkgbuild:
+    description: Absolute path of the rendered PKGBUILD.
+    value: ${{ steps.render.outputs.pkgbuild }}
+  srcinfo:
+    description: Absolute path of the .SRCINFO.
+    value: ${{ steps.render.outputs.srcinfo }}
+  pushed:
+    description: >-
+      'true' when a commit was pushed to the AUR, 'false' for a dry run or when
+      the AUR already had these files.
+    value: ${{ steps.push.outputs.pushed }}
+
+runs:
+  using: composite
+  steps:
+    - id: render
+      shell: bash
+      env:
+        INPUT_NAME: ${{ inputs.name }}
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_TAG: ${{ inputs.tag }}
+        INPUT_DESCRIPTION: ${{ inputs.description }}
+        INPUT_URL: ${{ inputs.url }}
+        INPUT_LICENSE: ${{ inputs.license }}
+        INPUT_MAINTAINER: ${{ inputs.maintainer }}
+        INPUT_BINARIES: ${{ inputs.binaries }}
+        INPUT_DEPENDS: ${{ inputs.depends }}
+        INPUT_OPTDEPENDS: ${{ inputs.optdepends }}
+        INPUT_COMPLETIONS: ${{ inputs.completions }}
+        INPUT_MAN: ${{ inputs.man }}
+        INPUT_PKGREL: ${{ inputs.pkgrel }}
+        INPUT_ASSET: ${{ inputs.asset }}
+        INPUT_ARCHES: ${{ inputs.arches }}
+        INPUT_TEMPLATE: ${{ inputs.template }}
+        INPUT_FILES: ${{ inputs.files }}
+        INPUT_DRY_RUN: ${{ inputs.dry-run }}
+        INPUT_IMAGE: ${{ inputs.image }}
+      run: bash "${{ github.action_path }}/build.sh"
+    # Only this step sees the key.
+    - id: push
+      shell: bash
+      env:
+        INPUT_SSH_KEY: ${{ inputs.ssh-key }}
+        INPUT_DRY_RUN: ${{ inputs.dry-run }}
+        AUR_DIRECTORY: ${{ steps.render.outputs.directory }}
+        AUR_PKGNAME: ${{ steps.render.outputs.pkgname }}
+        AUR_PKGVER: ${{ steps.render.outputs.pkgver }}
+        AUR_PKGREL: ${{ steps.render.outputs.pkgrel }}
+        AUR_FILES: ${{ steps.render.outputs.files }}
+      run: bash "${{ github.action_path }}/push.sh"

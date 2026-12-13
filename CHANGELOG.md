@@ -8,6 +8,31 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- `aur-bin`: renders a release's `PKGBUILD` for the AUR package `<name>-bin`,
+  has `makepkg --printsrcinfo` write the `.SRCINFO` in an Arch container the
+  action runs (`archlinux:base-devel` pinned by digest; it refreshes
+  `archlinux-keyring`, then runs `pacman -Su`, so an aged image still verifies
+  packages), and pushes both to `ssh://aur@aur.archlinux.org/<pkgname>.git` with
+  the commit message `<pkgname> <pkgver>-<pkgrel>`, or does nothing when the AUR
+  is up to date. Checksums come from the release's `.sha256` assets, downloaded
+  with `curl -fsSL`; a missing, empty or malformed one fails the action. The
+  `.SRCINFO` is checked against the release (one package named `<name>-bin`,
+  `arch`, `pkgver`, a numeric `pkgrel`, the checksum of each architecture in
+  `arches`, each source naming the asset its checksum came from) whether the
+  PKGBUILD was generated or a template. Inputs: `ssh-key`, `name`, `version`,
+  `tag`, `description`, `url`, `license`, `maintainer`, `binaries`, `depends`,
+  `optdepends`, `completions`, `man`, `pkgrel`, `asset`, `arches` (`x86_64`,
+  `aarch64` or both, for releases such as inbx's and pikr's that ship no aarch64
+  tarball), `template` (a repo's `PKGBUILD-bin.in` with `{VERSION}`,
+  `{SHA256_X86_64}` and `{SHA256_AARCH64}` for each of `arches` filled in),
+  `files` (the `LICENSE`, `.gitignore` or `install=` script that goes into the
+  AUR repository), `image` and `dry-run`. Outputs: `pkgname`, `pkgver`,
+  `pkgrel`, `directory`, `pkgbuild`, `srcinfo` and `pushed`. The SSH key is
+  written to a mode 600 file, only the pushing step sees it, and ssh pins the
+  AUR's host keys with `StrictHostKeyChecking=yes`.
+
 ## [0.5.0] - 2026-12-14
 
 ### Added

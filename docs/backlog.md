@@ -112,6 +112,39 @@ item ships, delete it here rather than marking it done (`CHANGELOG.md` and
   template); no generated-mode input exists for it, on purpose, as one repo does
   not justify an input.
 
+- **`aur-bin` has had no run outside CI.** It was written and statically checked
+  (shellcheck, YAML) only; every behaviour, the Arch container and
+  `makepkg --printsrcinfo` included, is first exercised by `tests/aur-bin.sh`
+  and the self-tests in CI.
+- **`aur-bin`'s ssh path is checked as a command line, not as a connection.**
+  `tests/aur-bin.sh` pushes to a local bare repository (`AUR_BIN_TEST_REMOTE`),
+  so ssh never runs; a git shim only asserts what `GIT_SSH_COMMAND` holds when
+  the clone starts (absolute paths, no `~`, `StrictHostKeyChecking=yes`,
+  `IdentitiesOnly=yes`, a mode 600 key file, `known_hosts` identical to
+  `aur-bin/known_hosts`). The flags `-F /dev/null`, `BatchMode=yes` and
+  `GlobalKnownHostsFile=/dev/null` are new compared with tmxr's job, and
+  `aur-bin/known_hosts` was copied from that job without a fresh
+  `ssh-keyscan aur.archlinux.org`. The first real publish is the test; compare
+  the host keys with the AUR's published fingerprints before relying on it.
+- **`aur-bin`'s Arch image digest** (`archlinux:base-devel`) was read from the
+  Docker Hub registry at write time; nothing re-pins it. An aged image is
+  handled by the container refreshing `archlinux-keyring` before a full upgrade,
+  as infr's workflow does, but that path (an image old enough to carry a stale
+  keyring) has not been exercised. Bump the digest with the other action pins.
+- **`aur-bin`'s self-test fixtures name `kryptic-sh/actions`** (the PKGBUILD's
+  source URLs come from `GITHUB_REPOSITORY`), so the self-test fails on a fork.
+- **`aur-bin` pushes only the files it is given.** hjkl's `pkg/aur/` holds two
+  stray files (`another`, `test.php`) that tmxr's job would not push either,
+  because it copies named files; `files` does the same. Delete them in hjkl when
+  it migrates.
+- **`aur-bin` can push a downgrade.** Re-running an old tag's job, or a
+  `workflow_dispatch` with an old `tag`, renders that release and pushes it over
+  the AUR's newer one (a lower `pkgver` the AUR then serves). Not guarded: it
+  needs the AUR repo's current `.SRCINFO` and `vercmp` (pacman, so in the Arch
+  container) to compare versions, which push.sh, running on the host, cannot do
+  without a second container run. Decide whether to move the push into the
+  container or to leave it to the caller's job conditions.
+
 - **`audit-bad`'s lockfile pins a vulnerable crate on purpose** (smallvec 1.6.0,
   RUSTSEC-2021-0003), so it is committed as `Cargo.lock.fixture`: a `Cargo.lock`
   there would raise Dependabot alerts on this repository. The self-test job and
@@ -164,6 +197,14 @@ item ships, delete it here rather than marking it done (`CHANGELOG.md` and
 
 ## Considered and declined
 
+- **`aur-bin` has no git identity input or per-repo comments.** Every surveyed
+  repo commits as `ci@kryptic.sh`, so the identity is fixed in `push.sh`. The
+  generated PKGBUILD drops the repos' explanatory comments
+  (`options=(!strip !debug)` and the like belong to templates), and does not
+  append `(binary release)` to `description`: callers pass the full text.
+- **`aur-bin` has no generated-mode inputs for grft's `install=` script, dsplr's
+  shipped completions and man page, or buffr's `/opt` layout.** One repo each
+  does not justify an input, as for `alpine-apk`; they use `template`.
 - **`miri` keeps the `rustup override` that `setup-rust-toolchain` sets in
   `working-directory`.** Declined to remove it with `override: 'false'`: every
   cargo call is `+<toolchain>` anyway, but the install action's later steps and

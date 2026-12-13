@@ -9,6 +9,7 @@ is one directory at the repo root, so a caller writes
 | [`crates-publish`](#crates-publish)                  | Publishes a Cargo workspace to crates.io in dependency order, safe to re-run. |
 | [`github-release`](#github-release)                  | Creates a GitHub release whose body is the changelog's section for the tag.   |
 | [`alpine-apk`](#alpine-apk)                          | Builds an Alpine `.apk` from a release's musl tarball and uploads it.         |
+| [`aur-bin`](#aur-bin)                                | Renders a release's PKGBUILD and `.SRCINFO` and pushes them to the AUR.       |
 | [`cargo-deny`](#cargo-deny-cargo-audit-and-machete)  | Runs a pinned cargo-deny against the repo's `deny.toml`.                      |
 | [`cargo-audit`](#cargo-deny-cargo-audit-and-machete) | Runs a pinned cargo-audit over the repo's `Cargo.lock`.                       |
 | [`machete`](#cargo-deny-cargo-audit-and-machete)     | Runs a pinned cargo-machete to find unused dependencies.                      |
@@ -224,6 +225,145 @@ alpine:
         completions: 'true'
         man: 'true'
 ```
+
+## aur-bin
+
+Publishes a release's prebuilt Linux binaries as the AUR package `<name>-bin`.
+For each architecture in `arches` (`x86_64` and `aarch64` by default) it reads
+the checksum from the release's `<asset>.sha256` file, downloaded with
+`curl -fsSL` (a missing file, an empty one or an error page fails the action;
+none is ever taken for a checksum), renders a `PKGBUILD`, and has
+`makepkg --printsrcinfo` write the `.SRCINFO` in an Arch container the action
+runs itself, from an image pinned by digest in `aur-bin/action.yml` (the `image`
+input's default). The image ages, so the container first refreshes the keyring
+(`pacman -Sy archlinux-keyring`), which a package signed by a newer key needs,
+and then upgrades everything (`pacman -Su`); `-Sy` is never run without the
+`-Su` after it. The caller's job is a plain `ubuntu-latest` job with no
+`container:`, and it needs `actions/checkout` only when it passes `template` or
+`files`.
+
+The release's assets are one tarball per architecture, named by the `asset`
+input (default `<name>-v<version>-<arch>-unknown-linux-gnu.tar.gz`, `<arch>`
+being `x86_64` or `aarch64`), for the architectures in `arches` only, each with
+a `.sha256` asset beside it, and hold the binaries, `LICENSE` and `README.md` at
+their top level.
+
+- **Generated PKGBUILD** (the default): from `name`, `version`, `description`,
+  `url`, `license`, `maintainer`, `binaries`, `depends`, `optdepends`,
+  `completions`, `man`, `pkgrel`, `asset` and `arches`. It installs each binary
+  in `/usr/bin`, `LICENSE` and `README.md`, and optionally
+  `<name> --completions bash|zsh|fish` output as the three completion files and
+  `<name> --man` output as `man1/<name>.1`. It provides and conflicts with
+  `<name>`. For tmxr's inputs the result is the same code as tmxr's own
+  `PKGBUILD-bin.in` filled in (`tests/aur-bin.sh` compares them).
+- **`template`**: a repo's own `PKGBUILD-bin.in`, with `{VERSION}` and the
+  `{SHA256_X86_64}` and `{SHA256_AARCH64}` of each architecture in `arches`
+  filled in, the placeholders the repos use today, so an existing template works
+  as it is. It holds a placeholder for each listed architecture and for no
+  other: a missing one, or one left over for an unlisted architecture, fails the
+  action, as does any other `{PLACEHOLDER}`.
+- **`files`**: files that go beside the PKGBUILD and into the AUR repository:
+  the `LICENSE` and `.gitignore` the repos keep in `pkg/aur/`, and an `install=`
+  script a template names. They are added with `git add -f`, because the AUR
+  repositories' `.gitignore` excludes everything it does not list.
+- **Checks**, whichever way the PKGBUILD was made, on the `.SRCINFO` makepkg
+  wrote: one package named `<name>-bin`, `arch` equal to `arches`, the release's
+  version as `pkgver`, a numeric `pkgrel`, the fetched checksum as
+  `sha256sums_<arch>`, and each `source_<arch>` ending in the asset that
+  checksum came from. A template with a hard-coded version or checksum fails
+  here. A prerelease tag such as `v1.2.3-rc1` fails because a pkgver cannot hold
+  a hyphen.
+- **Real run**: pushes to `ssh://aur@aur.archlinux.org/<pkgname>.git` branch
+  `master` with the commit message `<pkgname> <pkgver>-<pkgrel>`, and does
+  nothing when the files are what the AUR already has. The tag must start with
+  `v` and `version` must be the tag without it. The key is written to a mode 600
+  file in a fresh directory and deleted at the end; ssh runs with
+  `StrictHostKeyChecking=yes` against the AUR's host keys pinned in
+  `aur-bin/known_hosts`, and with `-F /dev/null` so the runner's ssh
+  configuration is ignored. The paths in `GIT_SSH_COMMAND` are absolute and set
+  in the script: a `~` in a value from an `env:` block is never expanded, ssh
+  would not find the pinned host keys, and strict checking would fail with "No
+  ED25519 host key is known". Only the step that pushes sees the key, and it is
+  never printed.
+- **Dry run**: renders and checks as above, downloading the `.sha256` files, and
+  pushes nothing, so the release for the tag must exist. To rehearse on a branch
+  pass the last release's `tag`.
+
+### Inputs
+
+| Input         | Default                                             | Meaning                                                                                                        |
+| ------------- | --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `ssh-key`     | `''`                                                | Private key of an AUR account that maintains the package. Required unless `dry-run`.                           |
+| `name`        | the repository's name                               | Upstream name, as the assets are named. The package is `<name>-bin`.                                           |
+| `version`     | the tag without its v                               | Package version: digits and letters with `.`, `_` and `+`, no hyphen.                                          |
+| `tag`         | `github.ref_name`                                   | The release tag, `vX.Y.Z`.                                                                                     |
+| `description` | `''`                                                | One-line description. Required unless `template` is set.                                                       |
+| `url`         | the repository's URL                                | Package homepage.                                                                                              |
+| `license`     | `''`                                                | Whitespace-separated SPDX identifiers (an Arch `license` array). Required unless `template` is set.            |
+| `maintainer`  | `kryptic.sh <hello at kryptic dot sh>`              | The `# Maintainer:` header.                                                                                    |
+| `binaries`    | the package name                                    | Whitespace-separated binaries in the tarball to install in `/usr/bin`.                                         |
+| `depends`     | `''`                                                | Whitespace-separated Arch packages needed at run time, each with an optional constraint such as `glibc>=2.39`. |
+| `optdepends`  | `''`                                                | Optional dependencies, one `package: reason` per line.                                                         |
+| `completions` | `false`                                             | Install bash, zsh and fish completions from `<name> --completions <shell>`. Needs `<name>` among `binaries`.   |
+| `man`         | `false`                                             | Install the man page from `<name> --man`. Needs `<name>` among `binaries`.                                     |
+| `pkgrel`      | `1`                                                 | The generated PKGBUILD's `pkgrel`. A template sets its own.                                                    |
+| `asset`       | `{NAME}-v{VERSION}-{ARCH}-unknown-linux-gnu.tar.gz` | Asset name; `{VERSION}` and `{ARCH}` are required, `{NAME}` is the name.                                       |
+| `arches`      | `x86_64 aarch64`                                    | Whitespace-separated architectures the release ships a tarball and `.sha256` for: `x86_64`, `aarch64` or both. |
+| `template`    | `''`                                                | Path of a `PKGBUILD-bin.in` to use instead of generating one.                                                  |
+| `files`       | `''`                                                | Whitespace-separated files that go beside the PKGBUILD and into the AUR repository.                            |
+| `image`       | see `action.yml`                                    | Arch image `.SRCINFO` is written in, pinned by digest.                                                         |
+| `dry-run`     | `false`                                             | Render and check; push nothing.                                                                                |
+
+### Outputs
+
+| Output      | Meaning                                                                                |
+| ----------- | -------------------------------------------------------------------------------------- |
+| `pkgname`   | The AUR package, always `<name>-bin`.                                                  |
+| `pkgver`    | The version in the `.SRCINFO`.                                                         |
+| `pkgrel`    | The release number in the `.SRCINFO`.                                                  |
+| `directory` | Absolute path of the directory the files were rendered into, under `RUNNER_TEMP`.      |
+| `pkgbuild`  | Absolute path of the rendered `PKGBUILD`.                                              |
+| `srcinfo`   | Absolute path of the `.SRCINFO`.                                                       |
+| `pushed`    | `true` when a commit was pushed, `false` for a dry run or when the AUR was up to date. |
+
+Which repos fit which mode, from their `pkg/aur/PKGBUILD-bin.in` today:
+
+- **Generated**: tmxr, gatr, hrdr, hudr, infr, sqeel, krypt, crcbl, gpur, hodl,
+  lyr, hjkl, and inbx and pikr with `arches: x86_64` (they ship no aarch64
+  tarball). They differ only in description, `url`, `depends`, `optdepends`,
+  `binaries` (inbx installs two) and whether the binary writes its own
+  completions and man page (`completions: 'true'`, `man: 'true'`).
+- **Template**: grft (an `install=` script, passed in `files`), dsplr (installs
+  completions and a man page that ship as files in the tarball, not generated by
+  the binary) and buffr (an `/opt` tree, symlinks, a desktop file and icon; its
+  assets are named `buffr-<version>-<arch>.tar.gz`, so it also passes
+  `asset: buffr-{VERSION}-{ARCH}.tar.gz`).
+
+```yaml
+aur:
+  needs: [publish-github-release]
+  runs-on: ubuntu-latest
+  environment: release
+  if: ${{ !contains(github.ref_name, '-') }}
+  steps:
+    - uses: actions/checkout@v7
+    - uses: kryptic-sh/actions/aur-bin@v0.6.0
+      with:
+        ssh-key: ${{ secrets.AUR_SSH_KEY }}
+        description:
+          tmux-style terminal multiplexer for Linux, macOS and Windows (binary
+          release)
+        license: MIT
+        completions: 'true'
+        man: 'true'
+        files: pkg/aur/LICENSE pkg/aur/.gitignore
+```
+
+The `if:` skips prerelease tags, which the action refuses: a skipped job reports
+`skipped`, so a verdict job that requires every result to be `success` must
+allow that one. `environment: release` is where the `AUR_SSH_KEY` secret lives.
+Pass `tag` explicitly when the job can run on a branch (a `workflow_dispatch`),
+as for `alpine-apk`.
 
 ## cargo-deny, cargo-audit and machete
 
@@ -563,18 +703,20 @@ to be cut (it must have a `## [X.Y.Z]` section) with `dry-run: 'true'`.
 
 `.github/workflows/ci.yml` runs actionlint and shellcheck, then tests each
 action: its script against a local crates.io stand-in
-(`tests/crates-publish.sh`), the changelog fixtures (`tests/github-release.sh`)
-or a fixture tarball built and installed in Alpine (`tests/alpine-apk.sh`), and
-the action itself in dry-run mode against `tests/fixtures/`. `rust-setup` is
-installed on a fixture that pins an older channel in `rust-toolchain.toml`, and
-must report that one, then be overridden by an input; `miri` runs on a fixture
-with undefined behaviour (`tests/fixtures/miri/ub`) that must fail with Miri's
-own message, and on a clean one; `ci-verdict` runs on a real `needs` of a
-succeeded and a skipped job and on synthetic ones. The check actions run on
-fixtures that pass and fixtures that fail (`tests/fixtures/checks/`: a
-disallowed licence, a lockfile pinning a crate with a RustSec advisory, an
-unused dependency), and a version that is not exact must be refused. The test
-scripts run locally too (`tests/alpine-apk.sh` needs docker and network;
+(`tests/crates-publish.sh`), the changelog fixtures (`tests/github-release.sh`),
+a fixture tarball built and installed in Alpine (`tests/alpine-apk.sh`), a
+PKGBUILD rendered and written to `.SRCINFO` in an Arch container, then pushed to
+a local bare repository (`tests/aur-bin.sh`), and the action itself in dry-run
+mode against `tests/fixtures/`. `rust-setup` is installed on a fixture that pins
+an older channel in `rust-toolchain.toml`, and must report that one, then be
+overridden by an input; `miri` runs on a fixture with undefined behaviour
+(`tests/fixtures/miri/ub`) that must fail with Miri's own message, and on a
+clean one; `ci-verdict` runs on a real `needs` of a succeeded and a skipped job
+and on synthetic ones. The check actions run on fixtures that pass and fixtures
+that fail (`tests/fixtures/checks/`: a disallowed licence, a lockfile pinning a
+crate with a RustSec advisory, an unused dependency), and a version that is not
+exact must be refused. The test scripts run locally too (`tests/alpine-apk.sh`
+and `tests/aur-bin.sh` need docker and network;
 `tests/check-fixtures.sh [deny|audit|machete]` needs those tools on `PATH`, and
 network for the advisory database; `tests/miri-fixtures.sh` needs
 `rustup toolchain install nightly --component miri`):
@@ -583,6 +725,7 @@ network for the advisory database; `tests/miri-fixtures.sh` needs
 tests/crates-publish.sh
 tests/github-release.sh
 tests/alpine-apk.sh
+tests/aur-bin.sh
 tests/check-actions.sh
 tests/check-fixtures.sh
 tests/rust-actions.sh
