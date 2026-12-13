@@ -4,7 +4,55 @@ Open decisions, deferred work, declined alternatives and coverage notes. When an
 item ships, delete it here rather than marking it done (`CHANGELOG.md` and
 `git log` hold shipped history).
 
+## Next up (left at the 2026-12-13 wrap-up)
+
+- **Parked: `rust-setup`, `miri` and `ci-verdict` on branch
+  `wip-rust-setup-miri-verdict`.** Built and through one review; the coder was
+  stopped part way through the round-one fixes, so the branch is unreviewed in
+  its current state (`rust-setup/toolchain-notice.sh` was being replaced by
+  `resolve-toolchain.sh`). Round one found, still to confirm fixed:
+  `miri/run.sh` lets a stdin-reading test swallow the remaining `tests` lines
+  (run cargo with `</dev/null`); a `rust-toolchain.toml` naming a moving channel
+  is never updated (upstream runs
+  `rustup show active-toolchain || rustup toolchain install`); a toolchain file
+  above `working-directory` is overridden silently; plus nits (build-warnings
+  caveat in `action.yml`, a real warning-fails-build self-test, a
+  no-file-no-input self-test, miri's leftover `rustup override`, empty miri
+  `toolchain`, `verdict.sh` accepting concatenated JSON, a README note on
+  `needs` size, stale counts). Resume with a fresh coder and reviewer from the
+  branch; the full gate and a review round are owed before it lands.
+- **`crates-publish` fails a real run on any unbumped crate.** cargo packs the
+  commit sha (`.cargo_vcs_info.json`) and the workspace `Cargo.lock` into every
+  `.crate`, so a version already on crates.io never matches a later commit's
+  checksum and the publish stops at that crate, after the GitHub release is
+  public. Reproduced for sqeel-config 0.4.0 at sqeel v0.7.1. The dry run skips
+  published versions, so `rehearse-release` cannot catch it. Fix: on a mismatch,
+  download the published `.crate`, unpack both and compare with those two files
+  excluded; skip with a notice when only they differ, fail otherwise (a changed
+  crate whose version was not bumped), and do the same comparison in a dry run.
+  Ship as a new tag; it blocks sqeel's migration. Repos whose crates all share
+  one bumped version (hjkl, rngr, heapr) are not affected on a normal cut.
+- **README: libraries that do not track `Cargo.lock`** need a
+  `cargo generate-lockfile` step before `cargo-audit` (found by infr in rngr and
+  heapr). Document it, or add an opt-in input.
+- **Migration wave 0 (plan 06):** hjkl is migrated (6fce91f) but its
+  `rehearse-release` does not dry-run `alpine-apk` yet, unlike hodl and inbx;
+  add the stub-tarball dry run, prerelease guard and workflow-level `APK_*` env
+  as in hodl. hodl (21c9953) and inbx (5413dfd) are migrated; both have a red
+  `cargo-deny` from new advisories (see their backlogs). sqeel is parked on
+  `wip-shared-actions` in its repo. infr was told about v0.2.0 and v0.3.0; tell
+  it about each later tag.
+
 ## Decisions for the owner
+
+- **The `release` environment does not protect the secrets.** Repo- and
+  org-level secrets reach every job; the environment's `v*` tag policy only
+  decides which jobs count as deployments. Real protection means environment
+  secrets in each repo's `release` environment, which pulls against keeping them
+  at org level.
+- **sqeel: put the libraries on `version.workspace = true`?** That avoids
+  unbumped-crate publishes entirely but changes sqeel-config's and the other
+  libraries' version numbers.
 
 - **Repo-level secrets shadow the org's.** `CARGO_REGISTRY_TOKEN`,
   `AUR_SSH_KEY`, `BREW_SSH_KEY` and `SCOOP_SSH_KEY` exist as org secrets visible
@@ -89,10 +137,6 @@ item ships, delete it here rather than marking it done (`CHANGELOG.md` and
   advisories (new RustSec findings and yanked crates in its lockfile, not a
   config incompatibility). A repo whose `deny.toml` needs an older cargo-deny
   sets `version`.
-- **The helpers are reached by `../lib` from the action's directory.** That
-  holds for `uses: kryptic-sh/actions/<name>@<tag>`, which checks out the whole
-  repository, and is unverified until a tagged release is used from another
-  repository.
 - **Repos that pin older tool versions will need `version` or an upgrade on
   migration:** infr and hjkl pin cargo-deny 0.19.7, crcbl pins cargo-deny 0.20.2
   and cargo-machete 0.9.2 (crcbl's cargo-audit pin, 0.23.0, matches the
