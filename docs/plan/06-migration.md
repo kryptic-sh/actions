@@ -21,12 +21,18 @@ Each repo gets its own phase file in its own `docs/plan/`, and one slice that:
 Waves, in order:
 
 - 0 — hjkl, hodl, inbx, sqeel: their Alpine build is broken, and is fixed once
-  they adopt `alpine-apk` (v0.2.0).
-- 1 — tmxr: pilot for the full set.
-- 2 — gpur, lyr, dsplr, crcbl, gatr, hudr, hrdr, grft.
-- 3 — capr, ttyr, vt1k, wayr, langr, krypt, pikr, buffr, tikr.
+  they adopt `alpine-apk` (v0.2.0). Migrated.
+- 1 — tmxr: pilot for the full set. Migrated.
+- 2 — gpur, lyr, dsplr, crcbl, gatr, hudr, hrdr, grft. gpur, lyr, dsplr, crcbl,
+  gatr and hudr are migrated; hrdr and grft are in branch CI.
+- 3 — capr, ttyr, vt1k, wayr, langr, krypt, pikr, buffr, tikr. Not started.
 - infr, rngr and heapr are migrated by the infr session as each action is
   tagged.
+
+"Migrated" means the repo's main branch runs the shared check and release jobs;
+its AUR, Homebrew and Scoop publishing stays on its own steps until it swaps
+them for `aur-bin`, `brew-tap` and `scoop-bucket` (v0.6.0). No repo has released
+through the shared actions yet.
 
 Each repo's next release is the proof; a repo is done when one has gone out
 through the shared actions and `release-verify` passed.

@@ -9,10 +9,10 @@ item ships, delete it here rather than marking it done (`CHANGELOG.md` and
 - **Migration wave 0 (plan 06):** hjkl, hodl, inbx and sqeel are migrated, and
   none has released through the shared actions yet. inbx is red on
   RUSTSEC-2026-0620 (`pgp` blocks curve25519-dalek 5; see inbx's own backlog).
-  hjkl, hodl and inbx pin v0.3.0 and sqeel v0.4.0; move them to v0.5.0 through
-  Dependabot or by hand. infr knows through v0.4.0; tell it about v0.5.0 and
-  each later tag.
-- **Follow-ups once the next tag ships the `crates-publish` hardening** (index
+  hjkl, hodl and inbx pin v0.3.0 and sqeel v0.4.0; move them to v0.6.0 through
+  Dependabot or by hand. infr was told about v0.5.0; tell it about v0.6.0 when
+  it is tagged and about each later tag.
+- **Follow-ups now that v0.6.0 ships the `crates-publish` hardening** (index
   wait, server-error and resolver-lag retries, `verify`, mid-cycle new crates):
   crcbl can replace `tools/publish-crates.sh` with the action using
   `verify: false` (its `package` job verifies every crate from its tarball) and
@@ -44,7 +44,38 @@ item ships, delete it here rather than marking it done (`CHANGELOG.md` and
   owner's go-ahead; values cannot be read back to compare, so do it repo by repo
   once a release has proven the environment value works.
 
+## Decisions and deferred work
+
+- **Tag pins are trusted, not enforced.** Callers pin `kryptic-sh/actions` by
+  exact tag (the owner's decision), so a re-pointed tag here would reach a
+  caller's `publish-crates` job, which holds `CARGO_REGISTRY_TOKEN`, and the
+  jobs that hand `AUR_SSH_KEY`, `BREW_SSH_KEY` and `SCOOP_SSH_KEY` to the
+  `ssh-key` input of `aur-bin`, `brew-tap` and `scoop-bucket`. Tags are never
+  moved by policy, and nothing enforces it. Option, the owner's call: a tag
+  protection rule (or ruleset) on `v*` forbidding update and deletion.
+- **`rust-setup` is Linux-only** by the README's runner note, and has never run
+  on macOS or Windows, so a matrix job that runs there keeps
+  `actions-rust-lang/setup-rust-toolchain` itself in every repo. A
+  cross-platform `rust-setup` would let those jobs share it. Nothing in it looks
+  GNU-only (it uses `pwd -P`, `dirname --`, POSIX `grep` and rustup;
+  `setup-rust-toolchain` itself runs on any OS), but that is unverified there.
+  The likely problem is the `$dir = $stop` comparison against `GITHUB_WORKSPACE`
+  on Windows paths.
+
 ## Coverage gaps
+
+- **`github-release` on a failed upload is unverified.** With assets,
+  `gh release create` makes a draft, uploads, then publishes (from memory, not
+  checked against `gh`'s source); whether `gh` deletes that draft when an upload
+  fails is unknown, and it may leave one. On a re-run
+  `github-release/release.sh` finds the release with `gh release view` and runs
+  `gh release edit` (title, notes and `--prerelease`, but no `--draft=false`)
+  and `gh release upload`, so a draft left behind would stay a draft: its assets
+  would 404 for the AUR, Homebrew and Scoop downloads. The callers' comments
+  claiming that a failure in the release job or before it leaves no release
+  behind depend on this. To settle it: force an upload failure against a scratch
+  repository and read the release list, then either pass `--draft=false` on the
+  edit path or correct the comments.
 
 - **`rust-setup` does not support a toolchain file naming a linked toolchain**
   (`rustup toolchain link`): the named install of the resolved toolchain would
@@ -142,9 +173,11 @@ item ships, delete it here rather than marking it done (`CHANGELOG.md` and
   directory is made world-writable so a root-owned file written by a real Docker
   daemon can still be removed by the runner user; that path is unverified until
   CI runs it.
-- **`alpine-apk` generated APKBUILDs drop the `# Maintainer:` header** and the
-  explanatory comments the repos' templates carry. abuild builds without them;
-  decide whether a `maintainer` input is wanted when the repos migrate.
+- **`alpine-apk` has no `maintainer` input.** The generated APKBUILD has no
+  `# Maintainer:` line (nor the explanatory comments the repos' templates
+  carry), and abuild reads that line into the `.apk`'s maintainer field (from
+  memory, unverified here). The gatr, hudr and hrdr migrations asked for one;
+  decide whether to add the input (`aur-bin` has one) or leave it to `template`.
 - **`alpine-apk` does not cover grft's post-install script without a template.**
   grft needs `template` (its `install=` script is copied from beside the
   template); no generated-mode input exists for it, on purpose, as one repo does
@@ -183,15 +216,17 @@ item ships, delete it here rather than marking it done (`CHANGELOG.md` and
   without a second container run. Decide whether to move the push into the
   container or to leave it to the caller's job conditions.
 
-- **`brew-tap` has had no run outside CI.** It was written and statically
-  checked (shellcheck, YAML) only. Everything that depends on the real Homebrew
-  is unverified until the self-tests run: that `brew` is on the `PATH` of
-  `ubuntu-latest` (the action also tries `/home/linuxbrew/.linuxbrew/bin/brew`,
-  from GitHub's runner image documentation, not from a run), that
-  `brew style <file>` accepts a file outside a tap and applies the formula cops
-  to it under `Formula/`, how long its first run takes (it installs Homebrew's
-  own style gems), and that the generated formulas, including the nested
-  `on_macos`/`on_linux` layout and `depends_on :linux`, pass it.
+- **`brew-tap` has had no run outside CI, and no real release.** Its CI
+  self-tests ran green on main (run 49167210545 on d6e41db), so the real
+  Homebrew's `brew style` accepts the generated formulas, the nested
+  `on_macos`/`on_linux` layout and `depends_on :linux` included. Still
+  unverified: a real push to `kryptic-sh/homebrew-tap` (the self-tests push to a
+  local bare repository), any real repo's template (see below), and runners
+  other than `ubuntu-latest`. On `ubuntu-latest` `brew` is not on the `PATH`,
+  and the action falls back to
+  `${HOMEBREW_PREFIX:-/home/linuxbrew/.linuxbrew}/bin/brew`, which the
+  self-tests on `ubuntu-latest` exercised; macOS runners have `brew` on the
+  `PATH` but no run has used one, and a runner without Homebrew fails.
 - **Templates passed to `brew-tap` must pass `brew style`, and none of the
   repos' does.** Every `pkg/homebrew/<name>.rb.in` puts `url` and `sha256` in
   `on_arm` and `on_intel`, which `FormulaAudit/ComponentsOrder` refuses (seen in
@@ -204,15 +239,19 @@ item ships, delete it here rather than marking it done (`CHANGELOG.md` and
   template. Not verified: that a top-level `if Hardware::CPU.arm?` beside
   `depends_on :macos`, and the same inside `on_macos` and `on_linux`, pass
   `brew style` (`FormulaAudit/OnSystemConditionals` also looks at such
-  conditionals); the CI self-test is the check. The cop was not disabled.
-  buffr's Cask is separate.
+  conditionals). Verified since: main's CI (run 49167210545 on d6e41db, green)
+  ran the `brew-tap` self-tests, which run `brew style` on the formula in
+  generated, template, linux, all-targets and template-all modes, and all
+  passed. A real repo's template is checked only when that repo first runs it.
+  The cop was not disabled. buffr's Cask is separate.
 - **`brew-tap` does not run `brew audit`.** Since Homebrew 4 `brew audit` takes
   a formula name in a tap, not a path. It could run against a throwaway tap
   (`brew tap-new --no-git`, copy the formula in, `brew audit --formula`), but
   whether it loads a `depends_on :macos` formula on Linux, and whether the
   `--strict` and `--online` checks suit a formula whose release exists only at
-  publish time, is not known. Decide after the first CI run shows what the style
-  check misses.
+  publish time, is not known. The first CI run is in (see the templates entry
+  above; `brew style` passed on every fixture), and nothing there showed what
+  the style check misses, so the decision stays open until a real release does.
 - **`brew-tap`'s `known_hosts` was copied from the repos' jobs**, which took it
   from `api.github.com/meta` (`.ssh_keys`); it was not re-fetched. Like
   `aur-bin`, its ssh path is checked as a command line against a local bare

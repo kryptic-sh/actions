@@ -263,7 +263,7 @@ alpine:
   permissions:
     contents: write
   steps:
-    - uses: kryptic-sh/actions/alpine-apk@v0.5.0
+    - uses: kryptic-sh/actions/alpine-apk@v0.6.0
       with:
         description: A tmux-style terminal multiplexer
         license: MIT
@@ -419,8 +419,9 @@ default) it reads the checksum from the release's `<asset>.sha256` file,
 downloaded with `curl -fsSL` (a missing file, an empty one or an error page
 fails the action; none is ever taken for a checksum), renders the formula, and
 runs `brew style` on it. The caller's job is a plain `ubuntu-latest` job, which
-has Homebrew installed (the action looks for `brew` on the `PATH` and in
-`/home/linuxbrew/.linuxbrew`, and fails if it finds none: a formula that was not
+has Homebrew installed (the action looks for `brew` on the `PATH`, then in
+`$HOMEBREW_PREFIX` (default `/home/linuxbrew/.linuxbrew`, where Ubuntu runners
+have it off the `PATH`), and fails if it finds none: a formula that was not
 styled is not published). It needs `actions/checkout` only when it passes
 `template`.
 
@@ -759,13 +760,13 @@ deps:
     - uses: actions/checkout@<sha> # vX.Y.Z
       with:
         persist-credentials: false
-    - uses: kryptic-sh/actions/cargo-deny@v0.5.0
-    - uses: kryptic-sh/actions/cargo-audit@v0.5.0
-    - uses: kryptic-sh/actions/machete@v0.5.0
+    - uses: kryptic-sh/actions/cargo-deny@v0.6.0
+    - uses: kryptic-sh/actions/cargo-audit@v0.6.0
+    - uses: kryptic-sh/actions/machete@v0.6.0
 ```
 
-The check actions and `miri` call the scripts in `lib/` through a relative path,
-so a caller must use the repository at one ref, as
+The check actions, `miri` and the packaging actions call the scripts in `lib/`
+through a relative path, so a caller must use the repository at one ref, as
 `uses: kryptic-sh/actions/<name>@<tag>` does.
 
 ## rust-setup
@@ -853,7 +854,7 @@ clippy:
     - uses: actions/checkout@<sha> # vX.Y.Z
       with:
         persist-credentials: false
-    - uses: kryptic-sh/actions/rust-setup@v0.5.0
+    - uses: kryptic-sh/actions/rust-setup@v0.6.0
       with:
         components: clippy
     - run: cargo clippy --all-targets --locked -- -D warnings
@@ -921,7 +922,7 @@ miri:
     - uses: actions/checkout@<sha> # vX.Y.Z
       with:
         persist-credentials: false
-    - uses: kryptic-sh/actions/miri@v0.5.0
+    - uses: kryptic-sh/actions/miri@v0.6.0
       with:
         miriflags: -Zmiri-disable-isolation
         tests: |
@@ -944,7 +945,7 @@ ci-result:
   runs-on: ubuntu-latest
   timeout-minutes: 5
   steps:
-    - uses: kryptic-sh/actions/ci-verdict@v0.5.0
+    - uses: kryptic-sh/actions/ci-verdict@v0.6.0
       with:
         needs: ${{ toJSON(needs) }}
 ```
@@ -1005,12 +1006,12 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@<sha> # vX.Y.Z
-      - uses: kryptic-sh/actions/github-release@v0.5.0
+      - uses: kryptic-sh/actions/github-release@v0.6.0
         with:
           files: |
             dist/*.tar.gz
             dist/SHA256SUMS
-      - uses: kryptic-sh/actions/crates-publish@v0.5.0
+      - uses: kryptic-sh/actions/crates-publish@v0.6.0
         with:
           token: ${{ secrets.CARGO_REGISTRY_TOKEN }}
 ```
@@ -1032,7 +1033,7 @@ rehearse-release:
     contents: read
   steps:
     - uses: actions/checkout@<sha> # vX.Y.Z
-    - uses: kryptic-sh/actions/crates-publish@v0.5.0
+    - uses: kryptic-sh/actions/crates-publish@v0.6.0
       with:
         dry-run: 'true'
 ```

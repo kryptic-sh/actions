@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-14
+
 ### Added
 
 - `aur-bin`: renders a release's `PKGBUILD` for the AUR package `<name>-bin`,
@@ -23,15 +25,18 @@ and this project adheres to
   `arches`, each source naming the asset its checksum came from) whether the
   PKGBUILD was generated or a template. Inputs: `ssh-key`, `name`, `version`,
   `tag`, `description`, `url`, `license`, `maintainer`, `binaries`, `depends`,
-  `optdepends`, `completions`, `man`, `pkgrel`, `asset`, `arches` (`x86_64`,
+  `optdepends`, `completions`, `man`, `pkgrel`, `asset`
+  (`{NAME}-v{VERSION}-{ARCH}-unknown-linux-gnu.tar.gz`), `arches` (`x86_64`,
   `aarch64` or both, for releases such as inbx's and pikr's that ship no aarch64
   tarball), `template` (a repo's `PKGBUILD-bin.in` with `{VERSION}`,
   `{SHA256_X86_64}` and `{SHA256_AARCH64}` for each of `arches` filled in),
   `files` (the `LICENSE`, `.gitignore` or `install=` script that goes into the
-  AUR repository), `image` and `dry-run`. Outputs: `pkgname`, `pkgver`,
-  `pkgrel`, `directory`, `pkgbuild`, `srcinfo` and `pushed`. The SSH key is
-  written to a mode 600 file, only the pushing step sees it, and ssh pins the
-  AUR's host keys with `StrictHostKeyChecking=yes`.
+  AUR repository), `image` and `dry-run`. `arches`, `license`, `binaries` and
+  `depends` are lists split on any whitespace, a YAML block scalar's newlines
+  included, and rendered with one space between words. Outputs: `pkgname`,
+  `pkgver`, `pkgrel`, `directory`, `pkgbuild`, `srcinfo` and `pushed`. The SSH
+  key is written to a mode 600 file, only the pushing step sees it, and ssh pins
+  the AUR's host keys with `StrictHostKeyChecking=yes`.
 - `brew-tap`: renders a release's Homebrew formula and pushes it to
   `Formula/<name>.rb` of `kryptic-sh/homebrew-tap` (branch `main`, over
   `git@github.com:kryptic-sh/homebrew-tap.git`) with the commit message
@@ -50,10 +55,11 @@ and this project adheres to
   architectures of each OS named; macOS by default), `template` (a repo's
   `pkg/homebrew/<name>.rb.in` with `{VERSION}` and `{SHA256_AARCH64_DARWIN}`,
   `{SHA256_X86_64_DARWIN}`, `{SHA256_AARCH64_LINUX}` or `{SHA256_X86_64_LINUX}`
-  for each of `targets` filled in) and `dry-run`. Outputs: `name`, `version`,
-  `directory`, `formula` and `pushed`. The SSH key is written to a mode 600
-  file, only the pushing step sees it, and ssh pins GitHub's host keys with
-  `StrictHostKeyChecking=yes`.
+  for each of `targets` filled in) and `dry-run`. `targets`, `license` and
+  `binaries` are lists split on any whitespace, a YAML block scalar's newlines
+  included. Outputs: `name`, `version`, `directory`, `formula` and `pushed`. The
+  SSH key is written to a mode 600 file, only the pushing step sees it, and ssh
+  pins GitHub's host keys with `StrictHostKeyChecking=yes`.
 - `scoop-bucket`: renders a release's Scoop manifest and pushes it to
   `bucket/<name>.json` of `kryptic-sh/scoop-bucket` (branch `main`, over
   `git@github.com:kryptic-sh/scoop-bucket.git`) with the commit message
@@ -65,18 +71,25 @@ and this project adheres to
   way it was made: valid JSON, an object with `version` (the release's),
   `description`, `homepage`, `license` and `bin`, `architecture` keys equal to
   the targets, each entry's `url` the release asset of its own architecture and
-  its `hash` that asset's checksum (a swapped `64bit` and `arm64` fails), an
-  `checkver` and `autoupdate` that follow the same repository and assets and
-  read `$url.sha256`, and no `{PLACEHOLDER}` left. Inputs: `ssh-key`, `name`,
-  `version`, `tag`, `description`, `homepage`, `license` (several are joined
-  with `|`), `binaries`, `depends`, `notes`, `asset`
-  (`{NAME}-v{VERSION}-{TARGET}.zip`), `targets` (`x86_64-pc-windows-msvc` for
-  `64bit` by default, and `aarch64-pc-windows-msvc` for `arm64`), `template` (a
-  repo's `pkg/scoop/<name>.json.in` with `{VERSION}`, `{SHA256_X86_64_WINDOWS}`
-  and `{SHA256_AARCH64_WINDOWS}` for each of `targets` filled in) and `dry-run`.
-  Outputs: `name`, `version`, `directory`, `manifest` and `pushed`. The SSH key
-  is written to a mode 600 file, only the pushing step sees it, and ssh pins
-  GitHub's host keys with `StrictHostKeyChecking=yes`.
+  its `hash` that asset's checksum (a swapped `64bit` and `arm64` fails), and no
+  `{PLACEHOLDER}` left. A template's `checkver` and `autoupdate` are optional,
+  but when present `checkver` must be
+  `{"github": "https://github.com/<repository>"}` and `autoupdate` must have
+  `architecture` urls naming the release asset of each target (`$version` in
+  place of the version), no `url` of its own, no `hash` per architecture, and
+  `hash.url` `$url.sha256`; anything else is refused, so the bucket's autoupdate
+  cannot move users to another file. Inputs: `ssh-key`, `name`, `version`,
+  `tag`, `description`, `homepage`, `license` (several are joined with `|`),
+  `binaries`, `depends`, `notes`, `asset` (`{NAME}-v{VERSION}-{TARGET}.zip`),
+  `targets` (`x86_64-pc-windows-msvc` for `64bit` by default, and
+  `aarch64-pc-windows-msvc` for `arm64`), `template` (a repo's
+  `pkg/scoop/<name>.json.in` with `{VERSION}`, `{SHA256_X86_64_WINDOWS}` and
+  `{SHA256_AARCH64_WINDOWS}` for each of `targets` filled in) and `dry-run`.
+  `targets`, `license`, `binaries` and `depends` are lists split on any
+  whitespace, a YAML block scalar's newlines included. Outputs: `name`,
+  `version`, `directory`, `manifest` and `pushed`. The SSH key is written to a
+  mode 600 file, only the pushing step sees it, and ssh pins GitHub's host keys
+  with `StrictHostKeyChecking=yes`.
 - `crates-publish`: input `index-wait` (default `3600`, seconds; at most six
   digits, anything else is refused), how long to wait for the sparse index to
   list each crate after its upload before the crates that depend on it; the run
@@ -291,7 +304,8 @@ and this project adheres to
   not expanded), `token` (default `github.token`, needs contents write),
   `overwrite`, `dry-run` (print the body and file list, create nothing).
 
-[Unreleased]: https://github.com/kryptic-sh/actions/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/kryptic-sh/actions/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/kryptic-sh/actions/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/kryptic-sh/actions/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/kryptic-sh/actions/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/kryptic-sh/actions/compare/v0.2.0...v0.3.0
