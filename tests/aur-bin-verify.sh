@@ -77,8 +77,10 @@ if [ "$mode" = generated ] || [ "$mode" = x86_64 ]; then
     has "$pkgbuild" '# Maintainer: Fixture <fixture at kryptic dot sh>'
     has "$pkgbuild" $'    install -Dm755 "$srcdir/fixtool" "$pkgdir/usr/bin/fixtool"'
     has "$pkgbuild" $'    install -Dm755 "$srcdir/fixtool-extra" "$pkgdir/usr/bin/fixtool-extra"'
-    has "$pkgbuild" $'    "$srcdir/fixtool" --completions fish | install -Dm644 /dev/stdin \\'
-    has "$pkgbuild" $'        "$pkgdir/usr/share/man/man1/fixtool.1"'
+    has "$pkgbuild" $'    "$srcdir/fixtool" --completions fish >"$srcdir/fixtool.fish"'
+    has "$pkgbuild" $'    install -Dm644 "$srcdir/fixtool.fish" "$pkgdir/usr/share/fish/vendor_completions.d/fixtool.fish"'
+    if grep -qF /dev/stdin "$pkgbuild"; then fail "the PKGBUILD pipes the binary into install"; fi
+    has "$pkgbuild" $'    install -Dm644 "$srcdir/fixtool.man" "$pkgdir/usr/share/man/man1/fixtool.1"'
   else
     has "$srcinfo" $'\tpkgrel = 1'
     has "$srcinfo" $'\tlicense = MIT'

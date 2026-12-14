@@ -121,6 +121,40 @@ render_generated tmxr 1.2.3 1 'kryptic.sh <hello at kryptic dot sh>' "$tmxr_desc
   "x86_64 aarch64" "x86_64=$sum_x86_64 aarch64=$sum_aarch64" | grep -vE '^[[:space:]]*(#|$)' >"$scratch/no-man.code"
 check_no "the comparison notices a missing man page" diff "$scratch/tmxr-template.code" "$scratch/no-man.code"
 
+# package() has to fail when the shipped binary does: makepkg runs it with
+# errexit but without pipefail. Run the rendered function against a fake binary.
+run_package() { # <fake binary body> -> the status of package(), its stdout/stderr in $out
+  local work="$scratch/package-run"
+  rm -rf -- "$work"
+  mkdir -p "$work/src" "$work/pkg"
+  printf '%s\n' '#!/bin/sh' "$1" >"$work/src/tmxr"
+  chmod +x "$work/src/tmxr"
+  : >"$work/src/LICENSE" && : >"$work/src/README.md"
+  # A separate bash: errexit is ignored inside a subshell run as an if condition.
+  {
+    printf 'srcdir=%q pkgdir=%q pkgname=tmxr-bin\n' "$work/src" "$work/pkg"
+    sed -n '/^package() {$/,/^}$/p' "$scratch/tmxr-generated"
+    echo package
+  } >"$work/run.sh"
+  bash -e "$work/run.sh" >"$out" 2>&1
+}
+run_package 'echo "output of $*"' || { cat "$out"; fail "package() failed with a working binary"; }
+[ -s "$scratch/package-run/pkg/usr/share/man/man1/tmxr.1" ] || fail "package() did not install the man page"
+[ -s "$scratch/package-run/pkg/usr/share/zsh/site-functions/_tmxr" ] || fail "package() did not install the zsh completions"
+if run_package 'exit 3'; then fail "package() succeeded though the binary failed"; fi
+if run_package 'exit 0'; then fail "package() succeeded though the binary printed nothing"; fi
+grep -q "tmxr: --completions bash produced no output" "$out" || fail "the empty-output refusal does not name the output"
+# The same run against the old piped form must succeed, or the checks above
+# prove nothing: it is what built a package with empty completions.
+mkdir -p "$scratch/old-pipe/src" "$scratch/old-pipe/pkg"
+printf '%s\n' '#!/bin/sh' 'exit 3' >"$scratch/old-pipe/src/tmxr"
+chmod +x "$scratch/old-pipe/src/tmxr"
+# shellcheck disable=SC2016
+printf 'srcdir=%q pkgdir=%q\n%s\n' "$scratch/old-pipe/src" "$scratch/old-pipe/pkg" \
+  '"$srcdir/tmxr" --man | install -Dm644 /dev/stdin "$pkgdir/m"' >"$scratch/old-pipe/run.sh"
+bash -e "$scratch/old-pipe/run.sh" >/dev/null 2>&1 || fail "the old piped form no longer shows the defect"
+echo "ok: package() fails when the binary fails or prints nothing"
+
 has() { grep -qxF -- "$2" "$1" || fail "$(basename "$1") lacks the line: $2"; }
 lacks() { if grep -qF -- "$2" "$1"; then fail "$(basename "$1") has: $2"; fi; }
 render_generated hjkl 0.9.0 2 'M <m at x>' 'An editor' https://hjkl.kryptic.sh/ 'MIT Apache-2.0' \

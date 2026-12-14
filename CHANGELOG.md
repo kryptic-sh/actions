@@ -8,6 +8,15 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Fixed
+
+- `aur-bin`: the generated `PKGBUILD`'s `package()` now fails when the shipped
+  binary fails, instead of installing an empty completions file or man page.
+  Each `--completions <shell>` and `--man` output is written to a file under
+  `$srcdir`, checked to be non-empty, then installed; the install destinations
+  and modes are unchanged. A repo's own `PKGBUILD-bin.in` is not touched by
+  this: one that pipes the binary into `install` has the same flaw.
+
 ## [0.6.0] - 2026-12-14
 
 ### Added

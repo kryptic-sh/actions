@@ -59,6 +59,20 @@ quoted_words() {
   printf '%s' "$out"
 }
 
+# Prints the PKGBUILD lines that run the shipped binary and install its output
+# under /usr/share. makepkg runs package() with errexit but not pipefail, so the
+# output goes to a file first: piping it into install would build the package
+# with an empty file when the binary fails. An empty output is refused too.
+#   emit_generated_file <name> <arguments> <file> <destination>
+# <file> is written under $srcdir; <destination> is relative to /usr/share.
+emit_generated_file() {
+  cat <<PKGBUILD
+    "\$srcdir/$1" $2 >"\$srcdir/$3"
+    [ -s "\$srcdir/$3" ] || { echo "$1: $2 produced no output" >&2; false; }
+    install -Dm644 "\$srcdir/$3" "\$pkgdir/usr/share/$4"
+PKGBUILD
+}
+
 # Prints the generated PKGBUILD.
 #   render_generated <name> <version> <pkgrel> <maintainer> <description> <url>
 #     <license> <depends> <optdepends> <binaries> <completions> <man>
@@ -135,17 +149,11 @@ PKGBUILD
         zsh) dest="zsh/site-functions/_$name" ;;
         fish) dest="fish/vendor_completions.d/$name.fish" ;;
       esac
-      cat <<PKGBUILD
-    "\$srcdir/$name" --completions $shell | install -Dm644 /dev/stdin \\
-        "\$pkgdir/usr/share/$dest"
-PKGBUILD
+      emit_generated_file "$name" "--completions $shell" "$name.$shell" "$dest"
     done
   fi
   if [ "$man" = true ]; then
-    cat <<PKGBUILD
-    "\$srcdir/$name" --man | install -Dm644 /dev/stdin \\
-        "\$pkgdir/usr/share/man/man1/$name.1"
-PKGBUILD
+    emit_generated_file "$name" --man "$name.man" "man/man1/$name.1"
   fi
   echo "}"
 }

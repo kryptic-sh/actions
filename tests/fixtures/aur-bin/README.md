@@ -21,5 +21,6 @@ Fixtures for the aur-bin action and `tests/aur-bin.sh`.
   fires first, and `template-bad`'s unknown placeholder would never reach the
   unfilled-placeholder check, nor `template-nosum`'s hard-coded checksums the
   `.SRCINFO` checksum check.
-- `tmxr/PKGBUILD-bin.in` is a copy of tmxr's own template, which the generated
-  PKGBUILD must match.
+- `tmxr/PKGBUILD-bin.in` is the PKGBUILD the generated mode is expected to
+  render for tmxr's inputs; `tests/aur-bin.sh` checks the generated PKGBUILD
+  against it.
