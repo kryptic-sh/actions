@@ -8,13 +8,18 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-14
+
 ### Fixed
 
-- `rust-setup`: with a `rust-toolchain.toml` in the repository, the action
-  failed on Windows runners with "The directory name is invalid". The toolchain
-  file's directory is now passed on as a native path (`D:/a/app/app`) instead of
-  a Git Bash one (`/d/a/app/app`). Linux and macOS are unchanged, as is a
-  repository with no toolchain file. `miri` was not affected.
+- `rust-setup`: with a toolchain file (`rust-toolchain.toml` or
+  `rust-toolchain`) in the repository, the action failed on Windows runners with
+  "The directory name is invalid". The file and its directory are now passed on
+  as native paths (`D:/a/app/app`) instead of Git Bash ones (`/d/a/app/app`).
+  Linux and macOS are unchanged, as is a repository with no toolchain file.
+  `miri` was not affected. `rust-setup`'s self-test now also runs on
+  `windows-latest`, and the README's runner note exempts it from "Linux runners
+  only".
 
 ## [0.6.1] - 2026-12-14
 
@@ -323,7 +328,8 @@ and this project adheres to
   not expanded), `token` (default `github.token`, needs contents write),
   `overwrite`, `dry-run` (print the body and file list, create nothing).
 
-[Unreleased]: https://github.com/kryptic-sh/actions/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/kryptic-sh/actions/compare/v0.6.2...HEAD
+[0.6.2]: https://github.com/kryptic-sh/actions/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/kryptic-sh/actions/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/kryptic-sh/actions/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/kryptic-sh/actions/compare/v0.4.0...v0.5.0
