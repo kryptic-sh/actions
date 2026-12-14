@@ -9,9 +9,9 @@ item ships, delete it here rather than marking it done (`CHANGELOG.md` and
 - **Migration wave 0 (plan 06):** hjkl, hodl, inbx and sqeel are migrated, and
   none has released through the shared actions yet. inbx is red on
   RUSTSEC-2026-0620 (`pgp` blocks curve25519-dalek 5; see inbx's own backlog).
-  hjkl, hodl and inbx pin v0.3.0 and sqeel v0.4.0; move them to v0.6.0 through
-  Dependabot or by hand. infr was told about v0.5.0; tell it about v0.6.0 when
-  it is tagged and about each later tag.
+  Their AUR, Homebrew and Scoop jobs are moving onto `aur-bin`, `brew-tap` and
+  `scoop-bucket` with every pin at v0.6.0 (2026-12-14). infr is told about each
+  tag.
 - **Follow-ups now that v0.6.0 ships the `crates-publish` hardening** (index
   wait, server-error and resolver-lag retries, `verify`, mid-cycle new crates):
   crcbl can replace `tools/publish-crates.sh` with the action using
@@ -173,6 +173,13 @@ item ships, delete it here rather than marking it done (`CHANGELOG.md` and
   directory is made world-writable so a root-owned file written by a real Docker
   daemon can still be removed by the runner user; that path is unverified until
   CI runs it.
+- **Alpine `package()` and empty completions or man output.** `alpine-apk`'s
+  generated APKBUILD writes each `--completions` and `--man` output to a file
+  first, so a failing binary stops the build, but an empty output still installs
+  an empty file; `aur-bin` refuses that since v0.6.1. The
+  `tests/fixtures/alpine-apk/tmxr` template still pipes into
+  `install -Dm644 /dev/stdin`, which relies on abuild running `package()` with
+  pipefail; that is unchecked, and no repo's Alpine template pipes today.
 - **`alpine-apk` has no `maintainer` input.** The generated APKBUILD has no
   `# Maintainer:` line (nor the explanatory comments the repos' templates
   carry), and abuild reads that line into the `.apk`'s maintainer field (from
