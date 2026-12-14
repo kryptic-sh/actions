@@ -10,9 +10,10 @@ item ships, delete it here rather than marking it done (`CHANGELOG.md` and
   none has released through the shared actions yet. inbx is red on
   RUSTSEC-2026-0620 (`pgp` blocks curve25519-dalek 5; see inbx's own backlog).
   Their AUR, Homebrew and Scoop jobs are moving onto `aur-bin`, `brew-tap` and
-  `scoop-bucket`, and move to v0.6.1 once it is tagged: v0.6.0's generated
-  PKGBUILD can install empty completions or man pages. infr is told about each
-  tag.
+  `scoop-bucket`, and move to v0.6.2 once it is tagged: v0.6.0's generated
+  PKGBUILD can install empty completions or man pages (fixed in v0.6.1).
+  Separately, any repo running `rust-setup` on Windows with a toolchain file
+  needs v0.6.2. infr is told about each tag.
 - **Follow-ups now that v0.6.0 ships the `crates-publish` hardening** (index
   wait, server-error and resolver-lag retries, `verify`, mid-cycle new crates):
   crcbl can replace `tools/publish-crates.sh` with the action using
