@@ -54,14 +54,11 @@ item ships, delete it here rather than marking it done (`CHANGELOG.md` and
   `ssh-key` input of `aur-bin`, `brew-tap` and `scoop-bucket`. Tags are never
   moved by policy, and nothing enforces it. Option, the owner's call: a tag
   protection rule (or ruleset) on `v*` forbidding update and deletion.
-- **`rust-setup` is Linux-only** by the README's runner note, and has never run
-  on macOS or Windows, so a matrix job that runs there keeps
-  `actions-rust-lang/setup-rust-toolchain` itself in every repo. A
-  cross-platform `rust-setup` would let those jobs share it. Nothing in it looks
-  GNU-only (it uses `pwd -P`, `dirname --`, POSIX `grep` and rustup;
-  `setup-rust-toolchain` itself runs on any OS), but that is unverified there.
-  The likely problem is the `$dir = $stop` comparison against `GITHUB_WORKSPACE`
-  on Windows paths.
+- **`rust-setup` has no macOS self-test.** The self-test job runs a toolchain
+  file on `ubuntu-latest` and `windows-latest` only; the README's runner note
+  says so. Nothing in the script looks GNU-only (`pwd -P`, `dirname --`, POSIX
+  `grep`), but macOS is unverified here. The other `rust-setup` self-test jobs
+  (moving channel, warnings, inputs) and `miri` run on Linux only.
 
 ## Coverage gaps
 

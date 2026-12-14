@@ -79,6 +79,28 @@ file_case "a legacy file" rust-toolchain 'nightly\n' yes
 file_case "a path toolchain has nothing to install" rust-toolchain.toml '[toolchain]\npath = "/opt/rust"\n' ''
 grep -qF 'by path' "$out" || { echo "FAIL: no word about a path toolchain"; cat "$out"; exit 1; }
 
+# Under Git Bash on Windows the outputs must be native paths, converted by
+# `cygpath -m`. A stand-in on PATH marks what it converted, and refuses any
+# other flag, so this checks the conversion on every OS.
+fakebin="$scratch/fakebin"
+mkdir "$fakebin"
+cat >"$fakebin/cygpath" <<'EOF2'
+#!/usr/bin/env bash
+[ "$1" = -m ] && [ "$2" = -- ] || { echo "cygpath: unexpected arguments: $*" >&2; exit 2; }
+printf 'native:%s\n' "$3"
+EOF2
+chmod +x "$fakebin/cygpath"
+PATH="$fakebin:$PATH" outputs "native paths where cygpath exists" '' "$ws/crates/foo" \
+  "native:$ws" "native:$ws/rust-toolchain.toml" "following $ws/rust-toolchain.toml"
+pathdir="$scratch/path-toolchain"
+mkdir "$pathdir"
+printf '[toolchain]\npath = "/opt/rust"\n' >"$pathdir/rust-toolchain.toml"
+PATH="$fakebin:$PATH" outputs "a path toolchain, native src-dir" '' "$pathdir" "native:$pathdir" '' "by path"
+# Nothing found, or an input given: the working directory is passed on as it
+# was written, never converted.
+PATH="$fakebin:$PATH" outputs "no file keeps the input directory" '' "$scratch/nofile" "$scratch/nofile" '' "installing stable"
+PATH="$fakebin:$PATH" outputs "an input keeps the input directory" nightly "$ws/crates/foo" "$ws/crates/foo" '' "overrides"
+
 # A RUSTUP_TOOLCHAIN in the job outranks all of it, and is reported.
 RUSTUP_TOOLCHAIN=nightly outputs "RUSTUP_TOOLCHAIN set in the job" '' "$ws" "$ws" "$ws/rust-toolchain.toml" \
   "::warning::RUSTUP_TOOLCHAIN='nightly' is set in the job"

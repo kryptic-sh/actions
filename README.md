@@ -29,9 +29,10 @@ is one directory at the repo root, so a caller writes
   `needs`, `if`, `container` and `strategy`. The actions set none of them.
 - **Every publishing action takes `dry-run`** (default `false`), so a caller can
   rehearse on pushes to `main` and publish on tags.
-- **Linux runners only** (`ubuntu-latest` and the like): the scripts use GNU
-  `date` and `sed -i` and bash 4 features. `crates-publish` also needs cargo
-  1.90 or later, which packages and publishes several `-p` crates at once.
+- **Linux runners only** (`ubuntu-latest` and the like), except
+  [`rust-setup`](#rust-setup) (below): the scripts use GNU `date` and `sed -i`
+  and bash 4 features. `crates-publish` also needs cargo 1.90 or later, which
+  packages and publishes several `-p` crates at once.
 - The caller checks out the repository and installs the toolchain (Rust for
   `crates-publish`, `cargo-deny`, `cargo-audit` and `machete`, which
   [`rust-setup`](#rust-setup) does); those actions do neither. `miri` installs
@@ -795,6 +796,12 @@ step the org's workflows repeat in every job.
   toolchain rustup did not install, so use `path` (or a `toolchain` input and no
   file) for those. Give the file `profile = "minimal"`: a file read without one
   installs rustup's default profile, with the documentation.
+- **Runners.** The self-test runs it with a toolchain file on `ubuntu-latest`
+  and `windows-latest`. Under Git Bash the directory it hands to
+  `setup-rust-toolchain` and to its own install step is converted to a native
+  path with `cygpath -m`, which a Git Bash path such as `/d/a/app/app` is not.
+  macOS is not in the self-test: callers' jobs use it there, but nothing here
+  runs it.
 - **An input only applies inside `working-directory`.** It installs the
   toolchain and sets a `rustup override` for that directory, so other
   directories of the job still follow their own files and the runner's default.

@@ -14,6 +14,10 @@
 #            only looks in the directory it is given and would otherwise
 #            install `stable` and override a pin one level up. Otherwise it is
 #            the working directory.
+#            Under Git Bash on Windows it is a native path (`D:/a/app/app`):
+#            the directory is used as another step's `working-directory`,
+#            which must be a native path, and `/d/a/app/app` is not one.
+#            Elsewhere it is unchanged.
 #   file     with no toolchain input, the toolchain file to install from, else
 #            empty (also for a file that names a `path` toolchain, which there
 #            is nothing to install for). The action runs a bare
@@ -37,6 +41,17 @@
 # (some jobs need nightly whatever the repo pins), but one made by accident is
 # how a pinned channel stops being the one CI tests, so it is never silent.
 set -euo pipefail
+
+# The walk below stays on POSIX paths, which `dirname` and `[ -f ]` need under
+# MSYS. A path handed to anything outside bash goes through here first:
+# `cygpath` exists only under MSYS and Cygwin, so elsewhere it is a no-op.
+native_path() {
+  if command -v cygpath >/dev/null 2>&1; then
+    cygpath -m -- "$1"
+  else
+    printf '%s\n' "$1"
+  fi
+}
 
 toolchain=${INPUT_TOOLCHAIN:-}
 working=${INPUT_WORKING_DIRECTORY:-.}
@@ -77,12 +92,12 @@ if [ -n "$toolchain" ]; then
 elif [ -z "$found" ]; then
   echo "no toolchain input and no toolchain file at or above ${working}; installing stable"
 else
-  src_dir=$(dirname -- "$found")
+  src_dir=$(native_path "$(dirname -- "$found")")
   echo "following ${found}"
   if grep -q '^[[:space:]]*path[[:space:]]*=' "$found"; then
     echo "it names a toolchain by path, so there is nothing to install"
   else
-    file=$found
+    file=$(native_path "$found")
   fi
 fi
 

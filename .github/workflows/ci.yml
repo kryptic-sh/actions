@@ -1398,9 +1398,19 @@ jobs:
   # overrides the file (the moving channel has a job of its own). The pins are
   # not the runner's stable, so the file being followed shows in the version.
   selftest-rust-setup:
-    name: self-test rust-setup
-    runs-on: ubuntu-latest
+    name: self-test rust-setup (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # Windows is here for the toolchain file: its directory is used as
+        # another step's working-directory, which must be a native path, and
+        # a Git Bash path fails there.
+        os: [ubuntu-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
     env:
       FIXTURE: tests/fixtures/rust/pinned
       OVERRIDE: 1.88.0

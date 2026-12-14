@@ -8,6 +8,14 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Fixed
+
+- `rust-setup`: with a `rust-toolchain.toml` in the repository, the action
+  failed on Windows runners with "The directory name is invalid". The toolchain
+  file's directory is now passed on as a native path (`D:/a/app/app`) instead of
+  a Git Bash one (`/d/a/app/app`). Linux and macOS are unchanged, as is a
+  repository with no toolchain file. `miri` was not affected.
+
 ## [0.6.1] - 2026-12-14
 
 ### Fixed
