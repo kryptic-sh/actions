@@ -8,6 +8,18 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.6.3] - 2026-12-17
+
+### Fixed
+
+- `alpine-apk`, `aur-bin`: pull the default pinned container images from
+  Google's Docker Hub mirror (`mirror.gcr.io/library/alpine:3.25` and
+  `mirror.gcr.io/library/archlinux:base-devel`, pinned by digest) instead of
+  unauthenticated Docker Hub, avoiding `429 Too Many Requests` pull rate limits
+  on GitHub Actions runners. The older Alpine fixture image used by
+  `alpine-apk`'s self-test (`tests/fixtures/alpine-apk/old-image`,
+  `alpine:3.24.4`) now pulls from `mirror.gcr.io` as well.
+
 ## [0.6.2] - 2026-12-14
 
 ### Fixed
@@ -328,7 +340,8 @@ and this project adheres to
   not expanded), `token` (default `github.token`, needs contents write),
   `overwrite`, `dry-run` (print the body and file list, create nothing).
 
-[Unreleased]: https://github.com/kryptic-sh/actions/compare/v0.6.2...HEAD
+[Unreleased]: https://github.com/kryptic-sh/actions/compare/v0.6.3...HEAD
+[0.6.3]: https://github.com/kryptic-sh/actions/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/kryptic-sh/actions/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/kryptic-sh/actions/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/kryptic-sh/actions/compare/v0.5.0...v0.6.0
