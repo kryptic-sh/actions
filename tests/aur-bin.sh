@@ -22,7 +22,7 @@ cleanup() {
 trap cleanup EXIT
 out="$scratch/out.log"
 
-default_image=$(sed -n 's/^    default: \(archlinux:[^ ]*@sha256:[0-9a-f]*\)$/\1/p' "$action/action.yml")
+default_image=$(sed -n 's|^    default: \(mirror\.gcr\.io/library/archlinux:[^ ]*@sha256:[0-9a-f]*\)$|\1|p' "$action/action.yml")
 [ -n "$default_image" ] || { echo "FAIL: no default image in action.yml"; exit 1; }
 real_git=$(command -v git)
 

@@ -14,7 +14,7 @@ trap 'rm -rf -- "$scratch"' EXIT
 out="$scratch/out.log"
 
 # The image the action ships with, and the older one the CI matrix also uses.
-default_image=$(sed -n 's/^    default: \(alpine:[^ ]*@sha256:[0-9a-f]*\)$/\1/p' "$action/action.yml")
+default_image=$(sed -n 's|^    default: \(mirror\.gcr\.io/library/alpine:[^ ]*@sha256:[0-9a-f]*\)$|\1|p' "$action/action.yml")
 [ -n "$default_image" ] || { echo "FAIL: no default image in action.yml"; exit 1; }
 old_image=$(cat "$fixtures/old-image")
 

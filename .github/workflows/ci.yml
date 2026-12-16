@@ -303,7 +303,7 @@ jobs:
       - id: default
         name: Read the action's default image
         run: |
-          image=$(sed -n 's/^    default: \(alpine:[^ ]*@sha256:[0-9a-f]*\)$/\1/p' alpine-apk/action.yml)
+          image=$(sed -n 's|^    default: \(mirror\.gcr\.io/library/alpine:[^ ]*@sha256:[0-9a-f]*\)$|\1|p' alpine-apk/action.yml)
           test -n "$image"
           echo "image=$image" >>"$GITHUB_OUTPUT"
           old=$(cat tests/fixtures/alpine-apk/old-image)

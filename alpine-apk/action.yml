@@ -70,7 +70,7 @@ inputs:
       the abuild keys and packages by search, so images with an older or newer
       abuild work.
     required: false
-    default: alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+    default: mirror.gcr.io/library/alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
   dry-run:
     description: >-
       Build from the local tarball input and upload nothing, downloading
