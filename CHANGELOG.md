@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.6.4] - 2026-12-17
+
 ### Added
 
 - `alpine-apk`: optional `maintainer` input (default
@@ -346,7 +348,8 @@ and this project adheres to
   not expanded), `token` (default `github.token`, needs contents write),
   `overwrite`, `dry-run` (print the body and file list, create nothing).
 
-[Unreleased]: https://github.com/kryptic-sh/actions/compare/v0.6.3...HEAD
+[Unreleased]: https://github.com/kryptic-sh/actions/compare/v0.6.4...HEAD
+[0.6.4]: https://github.com/kryptic-sh/actions/compare/v0.6.3...v0.6.4
 [0.6.3]: https://github.com/kryptic-sh/actions/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/kryptic-sh/actions/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/kryptic-sh/actions/compare/v0.6.0...v0.6.1
