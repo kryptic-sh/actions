@@ -8,6 +8,12 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- `alpine-apk`: optional `maintainer` input (default
+  `mxaddict <mxaddict@kryptic.sh>`), emitting `# Maintainer:` as the first line
+  of generated `APKBUILD`s, matching `aur-bin`.
+
 ## [0.6.3] - 2026-12-17
 
 ### Fixed

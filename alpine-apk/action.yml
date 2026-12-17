@@ -30,6 +30,10 @@ inputs:
     description: SPDX licence expression. Required unless template is set.
     required: false
     default: ''
+  maintainer:
+    description: The `# Maintainer:` header of the generated APKBUILD.
+    required: false
+    default: mxaddict <mxaddict@kryptic.sh>
   binaries:
     description: >-
       Whitespace-separated binaries in the tarball to install in /usr/bin.
@@ -107,6 +111,7 @@ runs:
         INPUT_DESCRIPTION: ${{ inputs.description }}
         INPUT_URL: ${{ inputs.url }}
         INPUT_LICENSE: ${{ inputs.license }}
+        INPUT_MAINTAINER: ${{ inputs.maintainer }}
         INPUT_BINARIES: ${{ inputs.binaries }}
         INPUT_DEPENDS: ${{ inputs.depends }}
         INPUT_COMPLETIONS: ${{ inputs.completions }}

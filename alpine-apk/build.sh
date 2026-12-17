@@ -9,6 +9,7 @@
 #   INPUT_DESCRIPTION  one-line description (generated APKBUILD)
 #   INPUT_URL          homepage; empty is the repository's URL
 #   INPUT_LICENSE      SPDX licence expression (generated APKBUILD)
+#   INPUT_MAINTAINER   the "# Maintainer:" header (generated APKBUILD)
 #   INPUT_BINARIES     whitespace-separated binaries to install in /usr/bin;
 #                      empty is the package name
 #   INPUT_DEPENDS      whitespace-separated run-time packages
@@ -38,6 +39,7 @@ version=${INPUT_VERSION:-}
 description=${INPUT_DESCRIPTION:-}
 url=${INPUT_URL:-}
 license=${INPUT_LICENSE:-}
+maintainer=${INPUT_MAINTAINER:-}
 binaries=${INPUT_BINARIES:-}
 depends=${INPUT_DEPENDS:-}
 completions=${INPUT_COMPLETIONS:-false}
@@ -83,7 +85,7 @@ fi
 
 if [ -z "$template" ]; then
   [ -n "$url" ] || url="https://github.com/${repository:-example.invalid/$name}"
-  for field in description url license; do
+  for field in description url license maintainer; do
     is_plain_text "${!field}" ||
       fail "$field is empty or has a quote, \$, backtick, backslash or control character in it"
   done
@@ -125,8 +127,8 @@ if [ -n "$template" ]; then
     fail "unfilled placeholder in ${template}; only {VERSION} and {SHA512_X86_64} are filled"
   fi
 else
-  render_generated "$name" "$version" "$description" "$url" "$license" "$depends" \
-    "$binaries" "$completions" "$man" "$source_url" "$sha512" >"$scratch/in/APKBUILD"
+  render_generated "$name" "$version" "$description" "$url" "$license" "$maintainer" \
+    "$depends" "$binaries" "$completions" "$man" "$source_url" "$sha512" >"$scratch/in/APKBUILD"
 fi
 echo "::group::APKBUILD"
 cat "$scratch/in/APKBUILD"

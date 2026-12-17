@@ -16,18 +16,20 @@ is_version() {
 }
 
 # Prints the generated APKBUILD.
-#   render_generated <name> <version> <description> <url> <license> <depends>
-#     <binaries> <completions> <man> <source-url> <sha512>
+#   render_generated <name> <version> <description> <url> <license> <maintainer>
+#     <depends> <binaries> <completions> <man> <source-url> <sha512>
 # <depends> and <binaries> are space-separated; <completions> and <man> are
 # "true" or "false".
 render_generated() {
-  local name="$1" version="$2" desc="$3" url="$4" license="$5" depends="$6"
-  local binaries="$7" completions="$8" man="$9" source_url="${10}" sha512="${11}"
+  local name="$1" version="$2" desc="$3" url="$4" license="$5" maintainer="$6"
+  local depends="$7" binaries="$8" completions="$9" man="${10}"
+  local source_url="${11}" sha512="${12}"
   local asset bin shell
   asset=$(asset_name "$name" "$version")
 
   # \$ in the unquoted heredocs is the APKBUILD's own shell variable.
   cat <<APKBUILD
+# Maintainer: $maintainer
 pkgname=$name
 pkgver=$version
 pkgrel=0

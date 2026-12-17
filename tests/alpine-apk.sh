@@ -71,10 +71,12 @@ check_no "text with a carriage return" is_plain_text $'a\rb'
 check_no "empty text" is_plain_text ""
 check_eq "asset name" "$(asset_name tmxr 1.2.3)" tmxr-v1.2.3-x86_64-unknown-linux-musl.tar.gz
 
-generated=$(render_generated tmxr 1.2.3 "A thing" https://x.invalid MIT "" "tmxr tmxr-sync" true true https://x.invalid/a.tar.gz abc123)
+generated=$(render_generated tmxr 1.2.3 "A thing" https://x.invalid MIT "mxaddict <mxaddict@kryptic.sh>" "" "tmxr tmxr-sync" true true https://x.invalid/a.tar.gz abc123)
 echo "$generated" >"$scratch/apkbuild"
 has() { grep -qF -- "$1" "$scratch/apkbuild" || fail "generated APKBUILD lacks: $1"; }
 lacks() { if grep -qF -- "$1" "$scratch/apkbuild"; then fail "generated APKBUILD has: $1"; fi; }
+check_eq "maintainer header is the first line" "$(head -n 1 "$scratch/apkbuild")" '# Maintainer: mxaddict <mxaddict@kryptic.sh>'
+has '# Maintainer: mxaddict <mxaddict@kryptic.sh>'
 has 'pkgname=tmxr'
 has 'pkgver=1.2.3'
 has 'pkgdesc="A thing"'
@@ -87,8 +89,9 @@ has $'"$srcdir/tmxr" --man'
 has '/usr/share/man/man1/tmxr.1.gz'
 lacks 'depends='
 echo "ok: generated APKBUILD with completions and man"
-plain=$(render_generated tmxr 1.2.3 "A thing" https://x.invalid MIT "libx liby" tmxr false false https://x.invalid/a.tar.gz abc123)
+plain=$(render_generated tmxr 1.2.3 "A thing" https://x.invalid MIT "mxaddict <mxaddict@kryptic.sh>" "libx liby" tmxr false false https://x.invalid/a.tar.gz abc123)
 echo "$plain" >"$scratch/apkbuild"
+has '# Maintainer: mxaddict <mxaddict@kryptic.sh>'
 has 'depends="libx liby"'
 lacks '--completions'
 lacks '--man'
@@ -112,7 +115,7 @@ check_no "an unknown placeholder is found" unfilled_placeholders "$scratch/bad.o
 installed_paths() {
   grep -o "[\$]pkgdir/[^\"]*" "$1" | sed 's/[$]pkgname/tmxr/' | sort
 }
-render_generated tmxr 1.0.0 d https://x.invalid MIT "" tmxr true true https://x.invalid/a.tar.gz abc >"$scratch/tmxr-generated"
+render_generated tmxr 1.0.0 d https://x.invalid MIT "mxaddict <mxaddict@kryptic.sh>" "" tmxr true true https://x.invalid/a.tar.gz abc >"$scratch/tmxr-generated"
 installed_paths "$fixtures/tmxr/APKBUILD.in" >"$scratch/paths-template"
 installed_paths "$scratch/tmxr-generated" >"$scratch/paths-generated"
 [ "$(wc -l <"$scratch/paths-template")" -gt 1 ] || fail "no installed paths found in tmxr's template"
@@ -125,7 +128,8 @@ mkdir "$scratch/cwd" "$scratch/bin"
 "$fixtures/make-tarball.sh" "$scratch/fixture.tar.gz"
 run_script() {
   (cd "$scratch/cwd" && env PATH="$scratch/bin:$PATH" INPUT_NAME=fixtool INPUT_TAG=v1.0.0 \
-    INPUT_DESCRIPTION="fixture" INPUT_LICENSE=MIT INPUT_IMAGE="$default_image" \
+    INPUT_DESCRIPTION="fixture" INPUT_LICENSE=MIT \
+    INPUT_MAINTAINER="mxaddict <mxaddict@kryptic.sh>" INPUT_IMAGE="$default_image" \
     GITHUB_REPOSITORY=o/fixtool GH_TOKEN=fake "$@" bash "$action/build.sh") >"$out" 2>&1
 }
 expect_fail() {
@@ -161,6 +165,9 @@ expect_fail "bad dry-run flag" "dry-run must be 'true' or 'false'" INPUT_DRY_RUN
 expect_fail "bad completions flag" "completions must be 'true' or 'false'" INPUT_COMPLETIONS=1
 expect_fail "empty description" "description" INPUT_DESCRIPTION=
 expect_fail "description with a dollar" "description" $'INPUT_DESCRIPTION=a $(b)'
+expect_fail "empty maintainer" "maintainer" INPUT_MAINTAINER=
+expect_fail "maintainer with a newline" "maintainer" $'INPUT_MAINTAINER=a\nb'
+expect_fail "maintainer with a dollar" "maintainer" $'INPUT_MAINTAINER=a $(cmd)'
 expect_fail "binary with a slash" "not a valid package or binary name" INPUT_BINARIES=../x
 expect_fail "unfilled template placeholder" "unfilled placeholder" INPUT_DRY_RUN=true INPUT_TARBALL="$scratch/fixture.tar.gz" INPUT_TEMPLATE="$fixtures/template-bad/APKBUILD.in"
 [ ! -e "$scratch/docker-calls" ] || fail "a refusal still started a container: $(cat "$scratch/docker-calls")"

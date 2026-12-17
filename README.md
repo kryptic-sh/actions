@@ -198,11 +198,11 @@ keys and the built package are found by search, not assumed, so abuild 3.17 and
 3.18 both work.
 
 - **Generated APKBUILD** (the default): from `name`, `version`, `description`,
-  `url`, `license`, `binaries`, `depends`, `completions` and `man`. It installs
-  each binary in `/usr/bin`, `LICENSE` and `README.md`, and optionally
-  `<name> --completions bash|zsh|fish` output as the three completion files and
-  `<name> --man` output as `man1/<name>.1.gz`. Release binaries are prebuilt, so
-  it sets `options="!check !strip"`.
+  `url`, `license`, `maintainer`, `binaries`, `depends`, `completions` and
+  `man`. It installs each binary in `/usr/bin`, `LICENSE` and `README.md`, and
+  optionally `<name> --completions bash|zsh|fish` output as the three completion
+  files and `<name> --man` output as `man1/<name>.1.gz`. Release binaries are
+  prebuilt, so it sets `options="!check !strip"`.
 - **`template`**: a repo's own `APKBUILD.in`, with `{VERSION}` and
   `{SHA512_X86_64}` filled in from the version and the tarball. Any other
   `{PLACEHOLDER}` fails the action. Regular files beside the template (an
@@ -219,23 +219,24 @@ keys and the built package are found by search, not assumed, so abuild 3.17 and
 
 ### Inputs
 
-| Input         | Default               | Meaning                                                                                                                                                                                   |
-| ------------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`        | the repository's name | Package name: lower-case letters, digits, `.`, `_`, `+`, `-`.                                                                                                                             |
-| `version`     | the tag without its v | Package version: digits and letters with `.` and `_`, no hyphen (a `v1.2.3-rc1` tag is refused).                                                                                          |
-| `tag`         | `github.ref_name`     | The release tag, `vX.Y.Z`.                                                                                                                                                                |
-| `description` | `''`                  | One-line description. Required unless `template` is set.                                                                                                                                  |
-| `url`         | the repository's URL  | Package homepage.                                                                                                                                                                         |
-| `license`     | `''`                  | SPDX licence expression. Required unless `template` is set.                                                                                                                               |
-| `binaries`    | the package name      | Whitespace-separated binaries in the tarball to install in `/usr/bin`.                                                                                                                    |
-| `depends`     | `''`                  | Whitespace-separated Alpine package names needed at run time, such as libraries the binary loads with `dlopen`. Bare names only: no `so:` or `cmd:` dependencies, no version constraints. |
-| `completions` | `false`               | Install bash, zsh and fish completions from `<name> --completions <shell>`.                                                                                                               |
-| `man`         | `false`               | Install the man page from `<name> --man`.                                                                                                                                                 |
-| `template`    | `''`                  | Path of an `APKBUILD.in` to use instead of generating one.                                                                                                                                |
-| `token`       | `github.token`        | Token for `gh`; the job needs `contents: write`.                                                                                                                                          |
-| `image`       | see `action.yml`      | Alpine image to build in, pinned by digest.                                                                                                                                               |
-| `dry-run`     | `false`               | Build from `tarball` and upload nothing.                                                                                                                                                  |
-| `tarball`     | `''`                  | Dry run only: the local tarball to build from, in place of the release asset.                                                                                                             |
+| Input         | Default                          | Meaning                                                                                                                                                                                   |
+| ------------- | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`        | the repository's name            | Package name: lower-case letters, digits, `.`, `_`, `+`, `-`.                                                                                                                             |
+| `version`     | the tag without its v            | Package version: digits and letters with `.` and `_`, no hyphen (a `v1.2.3-rc1` tag is refused).                                                                                          |
+| `tag`         | `github.ref_name`                | The release tag, `vX.Y.Z`.                                                                                                                                                                |
+| `description` | `''`                             | One-line description. Required unless `template` is set.                                                                                                                                  |
+| `url`         | the repository's URL             | Package homepage.                                                                                                                                                                         |
+| `license`     | `''`                             | SPDX licence expression. Required unless `template` is set.                                                                                                                               |
+| `maintainer`  | `mxaddict <mxaddict@kryptic.sh>` | The `# Maintainer:` header.                                                                                                                                                               |
+| `binaries`    | the package name                 | Whitespace-separated binaries in the tarball to install in `/usr/bin`.                                                                                                                    |
+| `depends`     | `''`                             | Whitespace-separated Alpine package names needed at run time, such as libraries the binary loads with `dlopen`. Bare names only: no `so:` or `cmd:` dependencies, no version constraints. |
+| `completions` | `false`                          | Install bash, zsh and fish completions from `<name> --completions <shell>`.                                                                                                               |
+| `man`         | `false`                          | Install the man page from `<name> --man`.                                                                                                                                                 |
+| `template`    | `''`                             | Path of an `APKBUILD.in` to use instead of generating one.                                                                                                                                |
+| `token`       | `github.token`                   | Token for `gh`; the job needs `contents: write`.                                                                                                                                          |
+| `image`       | see `action.yml`                 | Alpine image to build in, pinned by digest.                                                                                                                                               |
+| `dry-run`     | `false`                          | Build from `tarball` and upload nothing.                                                                                                                                                  |
+| `tarball`     | `''`                             | Dry run only: the local tarball to build from, in place of the release asset.                                                                                                             |
 
 Two pitfalls when calling it:
 

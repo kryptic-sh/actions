@@ -179,11 +179,6 @@ item ships, delete it here rather than marking it done (`CHANGELOG.md` and
   `tests/fixtures/alpine-apk/tmxr` template still pipes into
   `install -Dm644 /dev/stdin`, which relies on abuild running `package()` with
   pipefail; that is unchecked, and no repo's Alpine template pipes today.
-- **`alpine-apk` has no `maintainer` input.** The generated APKBUILD has no
-  `# Maintainer:` line (nor the explanatory comments the repos' templates
-  carry), and abuild reads that line into the `.apk`'s maintainer field (from
-  memory, unverified here). The gatr, hudr and hrdr migrations asked for one;
-  decide whether to add the input (`aur-bin` has one) or leave it to `template`.
 - **`alpine-apk` does not cover grft's post-install script without a template.**
   grft needs `template` (its `install=` script is copied from beside the
   template); no generated-mode input exists for it, on purpose, as one repo does
