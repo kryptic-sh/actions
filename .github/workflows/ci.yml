@@ -610,10 +610,11 @@ jobs:
           test "$STALECONTROL" = success
 
   # The action as a caller runs it, in dry-run mode, with the Homebrew the
-  # runner has: a generated and a template formula for macOS, a generated and a
-  # template one for all four targets and a generated one for Linux, each
-  # checked by `brew style`, against the fixture release's .sha256 files served
-  # locally.
+  # runner has: a generated and a template formula for both macOS targets, a
+  # generated and a template one for Apple Silicon alone (the default targets),
+  # a generated and a template one for all four targets and a generated one for
+  # Linux, each checked by `brew style`, against the fixture release's .sha256
+  # files served locally.
   selftest-brew-tap:
     name: self-test brew-tap (${{ matrix.mode }})
     runs-on: ubuntu-latest
@@ -621,7 +622,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [generated, template, all-targets, template-all, linux]
+        mode:
+          [
+            generated,
+            template,
+            arm,
+            template-arm,
+            all-targets,
+            template-all,
+            linux,
+          ]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -648,6 +658,7 @@ jobs:
           binaries: fixtool fixtool-extra
           completions: 'true'
           man: 'true'
+          targets: aarch64-apple-darwin x86_64-apple-darwin
           dry-run: 'true'
       - id: template
         if: matrix.mode == 'template'
@@ -656,6 +667,28 @@ jobs:
           name: fixtool
           tag: v1.0.0
           template: tests/fixtures/brew-tap/template/fixtool.rb.in
+          targets: aarch64-apple-darwin x86_64-apple-darwin
+          dry-run: 'true'
+      # No targets: the default, aarch64-apple-darwin alone.
+      - id: arm
+        if: matrix.mode == 'arm'
+        uses: ./brew-tap
+        with:
+          name: fixtool
+          tag: v1.0.0
+          description: Fixture tool for the brew-tap action
+          license: MIT
+          binaries: fixtool fixtool-extra
+          completions: 'true'
+          man: 'true'
+          dry-run: 'true'
+      - id: templatearm
+        if: matrix.mode == 'template-arm'
+        uses: ./brew-tap
+        with:
+          name: fixtool
+          tag: v1.0.0
+          template: tests/fixtures/brew-tap/template-arm/fixtool.rb.in
           dry-run: 'true'
       - id: all
         if: matrix.mode == 'all-targets'
@@ -699,20 +732,24 @@ jobs:
             ${{ matrix.mode == 'template-all' && 'all-targets' || matrix.mode }}
           DIRECTORY:
             ${{ steps.generated.outputs.directory ||
-            steps.template.outputs.directory || steps.all.outputs.directory ||
-            steps.templateall.outputs.directory || steps.linux.outputs.directory
-            }}
+            steps.template.outputs.directory || steps.arm.outputs.directory ||
+            steps.templatearm.outputs.directory || steps.all.outputs.directory
+            || steps.templateall.outputs.directory ||
+            steps.linux.outputs.directory }}
           NAME:
             ${{ steps.generated.outputs.name || steps.template.outputs.name ||
+            steps.arm.outputs.name || steps.templatearm.outputs.name ||
             steps.all.outputs.name || steps.templateall.outputs.name ||
             steps.linux.outputs.name }}
           VERSION:
             ${{ steps.generated.outputs.version ||
-            steps.template.outputs.version || steps.all.outputs.version ||
+            steps.template.outputs.version || steps.arm.outputs.version ||
+            steps.templatearm.outputs.version || steps.all.outputs.version ||
             steps.templateall.outputs.version || steps.linux.outputs.version }}
           PUSHED:
             ${{ steps.generated.outputs.pushed || steps.template.outputs.pushed
-            || steps.all.outputs.pushed || steps.templateall.outputs.pushed ||
+            || steps.arm.outputs.pushed || steps.templatearm.outputs.pushed ||
+            steps.all.outputs.pushed || steps.templateall.outputs.pushed ||
             steps.linux.outputs.pushed }}
         run: |
           test "$NAME" = fixtool
@@ -775,6 +812,7 @@ jobs:
           name: fixtool
           tag: v1.0.0
           template: tests/fixtures/brew-tap/template-bad/fixtool.rb.in
+          targets: aarch64-apple-darwin x86_64-apple-darwin
           dry-run: 'true'
       - id: staletemplate
         continue-on-error: true
@@ -783,6 +821,7 @@ jobs:
           name: fixtool
           tag: v1.0.0
           template: tests/fixtures/brew-tap/template-stale/fixtool.rb.in
+          targets: aarch64-apple-darwin x86_64-apple-darwin
           dry-run: 'true'
       - id: wrongurltemplate
         continue-on-error: true
@@ -791,6 +830,7 @@ jobs:
           name: fixtool
           tag: v1.0.0
           template: tests/fixtures/brew-tap/template-wrongurl/fixtool.rb.in
+          targets: aarch64-apple-darwin x86_64-apple-darwin
           dry-run: 'true'
       # Each url with its own checksum, but in the other CPU's branch.
       - id: swappedtemplate
@@ -800,6 +840,7 @@ jobs:
           name: fixtool
           tag: v1.0.0
           template: tests/fixtures/brew-tap/template-swapped/fixtool.rb.in
+          targets: aarch64-apple-darwin x86_64-apple-darwin
           dry-run: 'true'
       # A formula that is consistent with the release but that `brew style`
       # rejects (a single-quoted string): the real brew has to refuse it.
@@ -810,6 +851,7 @@ jobs:
           name: fixtool
           tag: v1.0.0
           template: tests/fixtures/brew-tap/template-style/fixtool.rb.in
+          targets: aarch64-apple-darwin x86_64-apple-darwin
           dry-run: 'true'
       # A real run with no key renders, then refuses to push: the empty key is
       # what keeps this step from reaching the tap.
@@ -853,6 +895,7 @@ jobs:
           name: fixtool
           tag: v1.0.0
           template: tests/fixtures/brew-tap/template/fixtool.rb.in
+          targets: aarch64-apple-darwin x86_64-apple-darwin
           dry-run: 'true'
       - name: Check each was refused
         env:

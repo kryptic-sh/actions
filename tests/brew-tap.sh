@@ -97,6 +97,16 @@ check_ok "both architectures of macOS" targets_cover_both_arches "aarch64-apple-
 check_ok "both architectures of Linux, in the other order" targets_cover_both_arches "x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu"
 check_no "one architecture of macOS" targets_cover_both_arches aarch64-apple-darwin
 check_no "both of macOS and one of Linux" targets_cover_both_arches "aarch64-apple-darwin x86_64-apple-darwin x86_64-unknown-linux-gnu"
+check_ok "Apple Silicon macOS alone covers its architectures" targets_cover_arches aarch64-apple-darwin
+check_ok "both architectures of macOS cover them" targets_cover_arches "x86_64-apple-darwin aarch64-apple-darwin"
+check_ok "all four targets cover them" targets_cover_arches "aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu"
+check_ok "Apple Silicon macOS and both of Linux cover them" targets_cover_arches "aarch64-apple-darwin aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu"
+check_no "Intel macOS alone" targets_cover_arches x86_64-apple-darwin
+check_no "aarch64 Linux alone" targets_cover_arches aarch64-unknown-linux-gnu
+check_no "x86_64 Linux alone" targets_cover_arches x86_64-unknown-linux-gnu
+check_no "both of macOS and one of Linux cover them" targets_cover_arches "aarch64-apple-darwin x86_64-apple-darwin x86_64-unknown-linux-gnu"
+check_eq "Homebrew's name for aarch64" "$(brew_arch_of aarch64-apple-darwin)" arm64
+check_eq "Homebrew's name for x86_64" "$(brew_arch_of x86_64-apple-darwin)" x86_64
 check_eq "OS of a macOS target" "$(target_os aarch64-apple-darwin)" macos
 check_eq "OS of a Linux target" "$(target_os x86_64-unknown-linux-gnu)" linux
 check_eq "arm" "$(target_cpu aarch64-unknown-linux-gnu)" arm
@@ -231,10 +241,25 @@ render_generated hjkl 0.9.0 'An editor' https://x.invalid $'MIT\nApache-2.0' $'h
 has "$scratch/hjkl-lines" '  license any_of: ["MIT", "Apache-2.0"]'
 has "$scratch/hjkl-lines" '    bin.install "hjkl-extra"'
 echo "ok: generated formulas for Linux, for both OSes, and with several licences"
+# A release for Apple Silicon alone: its one url, version and sha256 in the
+# header, in brew style's order, and no branch.
+render_generated tmxr 1.2.3 "$tmxr_desc" https://github.com/kryptic-sh/tmxr MIT tmxr true true \
+  kryptic-sh/tmxr "$pattern" aarch64-apple-darwin "aarch64-apple-darwin=$sum_aarch64_darwin" >"$scratch/tmxr-arm"
+check_eq "Apple Silicon alone: the header" "$(sed -n '/^  homepage /,/^  license /p' "$scratch/tmxr-arm" | tr '\n' '|')" \
+  '  homepage "https://github.com/kryptic-sh/tmxr"|  url "https://github.com/kryptic-sh/tmxr/releases/download/v1.2.3/tmxr-v1.2.3-aarch64-apple-darwin.tar.gz"|  version "1.2.3"|  sha256 "'"$sum_aarch64_darwin"'"|  license "MIT"|'
+check_eq "Apple Silicon alone: the url sits in no branch" "$(formula_pairs "$scratch/tmxr-arm" | cut -d' ' -f1,2)" 'any any'
+has "$scratch/tmxr-arm" '  depends_on arch: :arm64'
+has "$scratch/tmxr-arm" '  depends_on :macos'
+lacks "$scratch/tmxr-arm" 'x86_64'
+lacks "$scratch/tmxr-arm" 'Hardware::CPU'
+# It installs and tests what the formula for both does.
+diff <(sed -n '/^  def install$/,$p' "$scratch/tmxr-generated") <(sed -n '/^  def install$/,$p' "$scratch/tmxr-arm") >"$out" ||
+  fail "Apple Silicon alone: the install and test blocks differ from the formula for both"
+echo "ok: a generated formula for Apple Silicon alone"
 
 # The checks in build.sh read a formula's url and sha256 lines; the ones it
 # writes for every OS layout have to be readable by them.
-for layout in hjkl-linux hjkl-all tmxr-generated; do
+for layout in hjkl-linux hjkl-all tmxr-generated tmxr-arm; do
   [ "$(formula_pairs "$scratch/$layout" | grep -c ' [0-9a-f]\{64\}$')" -eq "$(grep -c 'url "' "$scratch/$layout")" ] ||
     fail "$layout: a url has no sha256 right after it"
 done
@@ -305,9 +330,13 @@ expect_fail "an unknown target" "must be aarch64 and x86_64 with apple-darwin or
   INPUT_TARGETS="aarch64-apple-darwin riscv64-apple-darwin"
 expect_fail "a repeated target" "must be aarch64 and x86_64 with apple-darwin or unknown-linux-gnu" \
   INPUT_TARGETS="aarch64-apple-darwin aarch64-apple-darwin"
-expect_fail "one architecture of an OS" "must hold both aarch64 and x86_64 for each OS" INPUT_TARGETS=aarch64-apple-darwin
-expect_fail "both of one OS and one of another" "must hold both aarch64 and x86_64 for each OS" \
-  INPUT_TARGETS="$mac_targets aarch64-unknown-linux-gnu"
+arch_rule="must hold aarch64 for each OS it names, and x86_64 as well for Linux"
+expect_fail "Intel macOS alone" "$arch_rule" INPUT_TARGETS=x86_64-apple-darwin
+expect_fail "one architecture of Linux" "$arch_rule" INPUT_TARGETS=aarch64-unknown-linux-gnu
+expect_fail "Intel Linux alone" "$arch_rule" INPUT_TARGETS=x86_64-unknown-linux-gnu
+expect_fail "both of one OS and one of another" "$arch_rule" INPUT_TARGETS="$mac_targets aarch64-unknown-linux-gnu"
+expect_fail "Apple Silicon macOS beside Linux" "lists macOS for aarch64 alone beside Linux" \
+  INPUT_TARGETS="aarch64-apple-darwin $linux_targets"
 expect_fail "asset without a target" "must be a file name with {VERSION} and {TARGET}" INPUT_ASSET='{NAME}-v{VERSION}.tar.gz'
 expect_fail "asset with an architecture and no target" "must be a file name with {VERSION} and {TARGET}" \
   INPUT_ASSET='{NAME}-v{VERSION}-{ARCH}.tar.gz'
@@ -341,8 +370,15 @@ expect_fail "an error page for a checksum" "does not start with a SHA-256" INPUT
 expect_fail "a template without a placeholder for a listed target" \
   "has no {SHA256_X86_64_DARWIN}, but targets lists x86_64-apple-darwin" \
   INPUT_TEMPLATE="$fixtures/template-noplaceholder/fixtool.rb.in"
-expect_fail "a template with a placeholder for an unlisted target" "unfilled placeholder" \
+expect_fail "a template with a placeholder for an unlisted target" \
+  "has {SHA256_AARCH64_LINUX}, but targets does not list aarch64-unknown-linux-gnu" \
   INPUT_TEMPLATE="$fixtures/template-all/fixtool.rb.in"
+expect_fail "a template for both macOS targets, for Apple Silicon alone" \
+  "has {SHA256_X86_64_DARWIN}, but targets does not list x86_64-apple-darwin" \
+  INPUT_TARGETS=aarch64-apple-darwin INPUT_TEMPLATE="$fixtures/template/fixtool.rb.in"
+expect_fail "a template with a hard-coded Intel download, for Apple Silicon alone" \
+  "the formula downloads fixtool-v1.0.0-x86_64-apple-darwin.tar.gz, but targets does not list x86_64-apple-darwin" \
+  INPUT_TARGETS=aarch64-apple-darwin INPUT_TEMPLATE="$fixtures/template-noplaceholder/fixtool.rb.in"
 expect_fail "unfilled template placeholder" "unfilled placeholder" INPUT_TEMPLATE="$fixtures/template-bad/fixtool.rb.in"
 expect_fail "a template for another class" "does not declare exactly one 'class Fixtool < Formula'" \
   INPUT_TEMPLATE="$fixtures/template-badclass/fixtool.rb.in"
@@ -358,6 +394,14 @@ expect_fail "a template whose url names another file" \
 expect_fail "a template with the arm and intel downloads swapped" \
   "the url for fixtool-v1.0.0-aarch64-apple-darwin.tar.gz is not under its own branch: it sits under os 'any' and cpu 'intel', want os 'macos' and cpu 'arm'" \
   INPUT_TEMPLATE="$fixtures/template-swapped/fixtool.rb.in"
+# The only target's url sits in no branch, or Homebrew finds no URL on the
+# machines the branch leaves out.
+expect_fail "a template for Apple Silicon alone with its url in a CPU branch" \
+  "it sits under os 'any' and cpu 'arm', want os 'any' and cpu 'any'" \
+  INPUT_TARGETS=aarch64-apple-darwin INPUT_TEMPLATE="$fixtures/template-arm-branch/fixtool.rb.in"
+expect_fail "a template for Apple Silicon alone with its url in on_macos" \
+  "it sits under os 'macos' and cpu 'any', want os 'any' and cpu 'any'" \
+  INPUT_TARGETS=aarch64-apple-darwin INPUT_TEMPLATE="$fixtures/template-arm-onmacos/fixtool.rb.in"
 expect_fail "a template with a hard-coded checksum" \
   "the formula's sha256 for fixtool-v1.0.0-x86_64-apple-darwin.tar.gz is not its checksum from the release" \
   INPUT_TEMPLATE="$fixtures/template-nosum/fixtool.rb.in"
@@ -376,7 +420,12 @@ grep -qE '(^|[^-])curl [^|]*-fsSL' "$action/build.sh" || fail "build.sh does not
 if grep -E '(^|[^-a-z])curl ' "$action/build.sh" | grep -vq -- '-fsSL'; then fail "build.sh has a curl without -fsSL"; fi
 
 # --- successful builds, each checked against literals ---
-# build_mode <generated|template|all-targets|template-all|linux>
+# The action's default targets, read from action.yml, as a caller who passes
+# none gets them.
+default_targets=$(awk '/^  targets:$/ { t = 1 } t && /^    default:/ { sub(/^    default: */, ""); print; exit }' "$action/action.yml")
+check_eq "targets defaults to Apple Silicon macOS alone" "$default_targets" aarch64-apple-darwin
+# build_mode <generated|template|arm|template-arm|all-targets|all-targets-lines|
+#   template-all|linux>
 build_mode() {
   local mode="$1" verify="$1"
   rm -rf "$scratch/runner" && mkdir "$scratch/runner"
@@ -387,6 +436,14 @@ build_mode() {
       ;;
     template)
       run_build INPUT_TEMPLATE="$fixtures/template/fixtool.rb.in" || fail "${mode} build"
+      ;;
+    arm)
+      run_build "INPUT_TARGETS=$default_targets" INPUT_BINARIES="fixtool fixtool-extra" INPUT_COMPLETIONS=true \
+        INPUT_MAN=true || fail "${mode} build"
+      ;;
+    template-arm)
+      run_build "INPUT_TARGETS=$default_targets" INPUT_TEMPLATE="$fixtures/template-arm/fixtool.rb.in" ||
+        fail "${mode} build"
       ;;
     all-targets)
       run_build "INPUT_TARGETS=$mac_targets $linux_targets" "INPUT_LICENSE=MIT Apache-2.0" \
@@ -422,6 +479,8 @@ formula-exists: yes"
 }
 build_mode generated
 build_mode template
+build_mode arm
+build_mode template-arm
 build_mode all-targets
 build_mode all-targets-lines
 build_mode template-all

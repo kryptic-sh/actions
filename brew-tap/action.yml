@@ -67,10 +67,11 @@ inputs:
     description: >-
       Whitespace-separated targets the release ships a tarball and `.sha256`
       for: aarch64 and x86_64 with apple-darwin or unknown-linux-gnu. Both
-      architectures of each OS it names. A template holds a {SHA256_<ARCH>_<OS>}
+      architectures of each OS it names, or aarch64-apple-darwin alone (macOS
+      for Apple Silicon only). A template holds a {SHA256_<ARCH>_<OS>}
       placeholder for each of them and for no other.
     required: false
-    default: aarch64-apple-darwin x86_64-apple-darwin
+    default: aarch64-apple-darwin
   template:
     description: >-
       Path of a repo's formula template, used instead of generating a formula.

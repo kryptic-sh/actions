@@ -18,8 +18,9 @@
 #   INPUT_MAN          "true" installs `<name> --man` output as a man page
 #   INPUT_ASSET        release asset name with {NAME}, {VERSION} and {TARGET}
 #   INPUT_TARGETS      whitespace-separated release targets the formula
-#                      downloads, both architectures of each OS: aarch64 and
-#                      x86_64 with apple-darwin or unknown-linux-gnu
+#                      downloads: aarch64 and x86_64 with apple-darwin or
+#                      unknown-linux-gnu, both architectures of each OS, or
+#                      aarch64-apple-darwin alone
 #   INPUT_TEMPLATE     a repo's formula template, used instead of generating one
 #   INPUT_DRY_RUN      "true" marks a rehearsal (push.sh pushes nothing)
 #   GITHUB_REPOSITORY  owner/name of the repository the release is in
@@ -76,9 +77,14 @@ is_formula_name "$name" ||
   fail "name '${name}' is not a formula name (lower-case letters, digits and hyphens, starting with a letter)"
 is_target_list "$targets" ||
   fail "targets '${targets}' must be aarch64 and x86_64 with apple-darwin or unknown-linux-gnu, each once"
-targets_cover_both_arches "$targets" ||
-  fail "targets '${targets}' must hold both aarch64 and x86_64 for each OS it names"
+targets_cover_arches "$targets" ||
+  fail "targets '${targets}' must hold aarch64 for each OS it names, and x86_64 as well for Linux"
 read -r -a target_list <<<"$targets"
+# A formula for one target keeps its url outside any OS or CPU branch, so every
+# machine Homebrew loads it on finds one; brew style refuses a url directly in
+# on_macos, so a formula for both OSes needs both macOS architectures.
+[ "${#target_list[@]}" -eq 1 ] || targets_cover_both_arches "$targets" ||
+  fail "targets '${targets}' lists macOS for aarch64 alone beside Linux; a formula for Apple Silicon alone has aarch64-apple-darwin as its only target"
 is_asset_pattern "$asset_pattern" ||
   fail "asset '${asset_pattern}' must be a file name with {VERSION} and {TARGET} in it"
 
@@ -168,9 +174,13 @@ formula="$scratch/$name.rb"
 if [ -n "$template" ]; then
   # A template holds a checksum placeholder for each listed target and for no
   # other: the unlisted ones are left unfilled below.
-  for target in $targets; do
-    grep -qF "{$(placeholder_of "$target")}" "$template" ||
-      fail "template ${template} has no {$(placeholder_of "$target")}, but targets lists ${target}"
+  for target in $BREW_TARGETS; do
+    if [[ " $targets " == *" $target "* ]]; then
+      grep -qF "{$(placeholder_of "$target")}" "$template" ||
+        fail "template ${template} has no {$(placeholder_of "$target")}, but targets lists ${target}"
+    elif grep -qF "{$(placeholder_of "$target")}" "$template"; then
+      fail "template ${template} has {$(placeholder_of "$target")}, but targets does not list ${target}"
+    fi
   done
   render_template "$template" "$version" "$checksums" >"$formula"
   if ! unfilled=$(unfilled_formula_placeholders "$formula"); then
@@ -197,6 +207,16 @@ mapfile -t formula_versions < <(sed -n 's/^[[:space:]]*version "\([^"]*\)"[[:spa
 [ "${formula_versions[0]}" = "$version" ] ||
   fail "the formula's version '${formula_versions[0]}' is not the release's '${version}'"
 mapfile -t pairs < <(formula_pairs "$formula")
+# A url for a target that is not listed downloads what the release may not ship.
+for target in $BREW_TARGETS; do
+  [[ " $targets " != *" $target "* ]] || continue
+  asset=$(expand_asset "$asset_pattern" "$name" "$version" "$target")
+  for pair in "${pairs[@]}"; do
+    read -r _ _ pair_url _ <<<"$pair"
+    [ "$pair_url" != "https://github.com/${repository}/releases/download/v${version}/${asset}" ] ||
+      fail "the formula downloads ${asset}, but targets does not list ${target}"
+  done
+done
 [ "${#pairs[@]}" -eq "${#target_list[@]}" ] ||
   fail "the formula has ${#pairs[@]} url and sha256 pairs, but targets lists ${#target_list[@]}"
 # A formula for one OS may keep its urls outside any on_macos or on_linux
@@ -220,10 +240,16 @@ for target in $targets; do
   [ "$found" = "$(checksum_for "$target" "$checksums")" ] ||
     fail "the formula's sha256 for ${asset} is not its checksum from the release"
   # Apple Silicon must get the arm64 binary: the url sits in its own CPU's
-  # branch, not the other's.
-  { [ "$found_os" = "$want_os" ] || { [ "$found_os" = any ] && [[ "$oses" != *" "* ]]; }; } &&
-    [ "$found_cpu" = "$want_cpu" ] ||
+  # branch, not the other's. The only target's url sits in no OS or CPU branch,
+  # so every machine Homebrew loads the formula on finds a URL.
+  if [ "${#target_list[@]}" -eq 1 ]; then
+    want_os=any
+    want_cpu=any
+  fi
+  if ! { [ "$found_os" = "$want_os" ] || { [ "$found_os" = any ] && [[ "$oses" != *" "* ]]; }; } ||
+    [ "$found_cpu" != "$want_cpu" ]; then
     fail "the url for ${asset} is not under its own branch: it sits under os '${found_os}' and cpu '${found_cpu}', want os '${want_os}' and cpu '${want_cpu}'"
+  fi
 done
 
 # Under Formula/, as in the tap, which is where the style cops look.

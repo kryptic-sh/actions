@@ -8,6 +8,32 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- `brew-tap`: `targets` may be `aarch64-apple-darwin` alone (macOS for Apple
+  Silicon only). The generated formula for it has no OS or CPU branch: its one
+  `url`, `version` and `sha256` sit among the header fields, with
+  `depends_on arch: :arm64` and `depends_on :macos`. A template for it must keep
+  its `url` outside every branch too. Every other list still needs both
+  architectures of each OS it names, so an Intel-only list, a Linux list with
+  one architecture and `aarch64-apple-darwin` beside the Linux targets are
+  refused.
+- `brew-tap`: a template holding a `{SHA256_<ARCH>_<OS>}` placeholder for a
+  target `targets` does not list now fails naming the placeholder and the
+  target, instead of as an unfilled placeholder, and a formula with a `url` for
+  an unlisted target's asset fails naming that target, instead of on the count
+  of `url` and `sha256` pairs.
+
+### Changed
+
+- **Breaking:** `brew-tap`: `targets` now defaults to `aarch64-apple-darwin`
+  alone (macOS for Apple Silicon), not
+  `aarch64-apple-darwin x86_64-apple-darwin`. A caller whose release still ships
+  Intel macOS must pass `targets: aarch64-apple-darwin x86_64-apple-darwin`; one
+  that passes both already is unchanged. A template still holding
+  `{SHA256_X86_64_DARWIN}` fails under the new default with
+  `has {SHA256_X86_64_DARWIN}, but targets does not list x86_64-apple-darwin`.
+
 ## [0.6.4] - 2026-12-17
 
 ### Added

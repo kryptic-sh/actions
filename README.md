@@ -416,8 +416,8 @@ as for `alpine-apk`.
 
 Publishes a release's prebuilt macOS (and optionally Linux) binaries as a
 Homebrew formula in `kryptic-sh/homebrew-tap`, at `Formula/<name>.rb`. For each
-target in `targets` (`aarch64-apple-darwin` and `x86_64-apple-darwin` by
-default) it reads the checksum from the release's `<asset>.sha256` file,
+target in `targets` (`aarch64-apple-darwin` alone by default: macOS for Apple
+Silicon) it reads the checksum from the release's `<asset>.sha256` file,
 downloaded with `curl -fsSL` (a missing file, an empty one or an error page
 fails the action; none is ever taken for a checksum), renders the formula, and
 runs `brew style` on it. The caller's job is a plain `ubuntu-latest` job, which
@@ -430,6 +430,14 @@ styled is not published). It needs `actions/checkout` only when it passes
 The release's assets are one tarball per target, named by the `asset` input
 (default `<name>-v<version>-<target>.tar.gz`), each with a `.sha256` asset
 beside it, holding the binaries at their top level.
+
+`targets` holds `aarch64` for each OS it names, and `x86_64` as well for Linux;
+macOS may leave out `x86_64` (Apple Silicon alone) but never `aarch64`, so an
+Intel-only list fails. A list for Apple Silicon alone has `aarch64-apple-darwin`
+as its only target: a formula for both OSes needs both macOS architectures (see
+the generated formula below), so `aarch64-apple-darwin` with the Linux targets
+fails too. A release that still ships Intel macOS passes
+`targets: aarch64-apple-darwin x86_64-apple-darwin`.
 
 - **Generated formula** (the default): from `name`, `version`, `description`,
   `homepage`, `license`, `binaries`, `completions`, `man`, `asset` and
@@ -444,7 +452,13 @@ beside it, holding the binaries at their top level.
   Homebrew loads a formula on every OS and refuses the whole tap if one has no
   URL there, so a formula for one OS keeps the `if`/`else` at the top level with
   `depends_on :macos` (or `:linux`), and one for both puts one in an `on_macos`
-  block and one in an `on_linux` block, so every OS has its URLs. For tmxr's
+  block and one in an `on_linux` block, so every OS has its URLs. A formula for
+  `aarch64-apple-darwin` alone has no branch at all: its one `url`, `version`
+  and `sha256` sit among the header fields (in the order the
+  `FormulaAudit/ComponentsOrder` cop asks for), so every machine Homebrew loads
+  it on finds a URL, and `depends_on arch: :arm64` and `depends_on :macos` keep
+  it to Apple Silicon. `brew style` refuses a `url` directly inside `on_macos`,
+  which is why a formula for both OSes cannot leave out Intel macOS. For tmxr's
   inputs the result installs and tests what tmxr's own `pkg/homebrew/tmxr.rb.in`
   filled in does (`tests/brew-tap.sh` compares the header fields, the `install`
   and `test` blocks and the url and sha256 pairs, not the layout).
@@ -453,7 +467,8 @@ beside it, holding the binaries at their top level.
   and `{SHA256_X86_64_LINUX}` of each target in `targets` filled in, the
   placeholders the repos use today. It holds a placeholder for each listed
   target and for no other: a missing one, or one left over for an unlisted
-  target, fails the action, as does any other `{PLACEHOLDER}`. A Ruby `#{...}`
+  target (a `{SHA256_X86_64_DARWIN}` when `targets` is `aarch64-apple-darwin`
+  alone), fails the action, as does any other `{PLACEHOLDER}`. A Ruby `#{...}`
   interpolation is not a placeholder. The template must itself pass
   `brew style`: the repos' current templates pick the url with `on_arm` and
   `on_intel` blocks, which it refuses, so each has to move to the
@@ -468,10 +483,13 @@ beside it, holding the binaries at their top level.
   OS (or outside both when the targets are one OS's) and in the
   `if Hardware::CPU.arm?` branch or the `else` of its architecture (`on_arm` and
   `on_intel` count too), so a template that gives Apple Silicon the x86_64
-  binary fails. A template with a hard-coded version or checksum, a `url` that
-  names another file or an interpolated one, or an extra `url` (a `head` block)
-  fails here. A prerelease tag such as `v1.2.3-rc1` fails because the tap's
-  newest version would become the prerelease. Then `brew style` runs on
+  binary fails. When it is the only target, its `url` sits in no OS or CPU
+  branch at all, so a template that puts it inside `if Hardware::CPU.arm?` or
+  `on_macos` fails. A `url` for a target that `targets` does not list fails,
+  naming the target. A template with a hard-coded version or checksum, a `url`
+  that names another file or an interpolated one, or an extra `url` (a `head`
+  block) fails here. A prerelease tag such as `v1.2.3-rc1` fails because the
+  tap's newest version would become the prerelease. Then `brew style` runs on
   `Formula/<name>.rb`. `brew audit` is not run: it takes a formula in a tap, not
   a file.
 - **Real run**: pushes to `git@github.com:kryptic-sh/homebrew-tap.git` branch
@@ -491,22 +509,22 @@ beside it, holding the binaries at their top level.
 
 ### Inputs
 
-| Input         | Default                                    | Meaning                                                                                                                                                                             |
-| ------------- | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ssh-key`     | `''`                                       | A deploy key with write access to the tap. Required unless `dry-run`.                                                                                                               |
-| `name`        | the repository's name                      | Upstream name, as the assets are named, and the formula's name: lower-case letters, digits and hyphens.                                                                             |
-| `version`     | the tag without its v                      | Formula version: digits and letters with `.`, `_` and `+`, no hyphen.                                                                                                               |
-| `tag`         | `github.ref_name`                          | The release tag, `vX.Y.Z`.                                                                                                                                                          |
-| `description` | `''`                                       | One-line description. Required unless `template` is set.                                                                                                                            |
-| `homepage`    | the repository's URL                       | Formula homepage.                                                                                                                                                                   |
-| `license`     | `''`                                       | Whitespace-separated SPDX identifiers; several mean any of them. Required unless `template` is set.                                                                                 |
-| `binaries`    | the formula name                           | Whitespace-separated binaries in the tarball to install in `bin`.                                                                                                                   |
-| `completions` | `false`                                    | Install bash, zsh and fish completions from `<name> --completions <shell>`. Needs `<name>` among `binaries`.                                                                        |
-| `man`         | `false`                                    | Install the man page from `<name> --man`. Needs `<name>` among `binaries`.                                                                                                          |
-| `asset`       | `{NAME}-v{VERSION}-{TARGET}.tar.gz`        | Asset name; `{VERSION}` and `{TARGET}` are required, `{NAME}` is the name.                                                                                                          |
-| `targets`     | `aarch64-apple-darwin x86_64-apple-darwin` | Whitespace-separated targets the release ships a tarball and `.sha256` for: `aarch64` and `x86_64` with `apple-darwin` or `unknown-linux-gnu`, both architectures of each OS named. |
-| `template`    | `''`                                       | Path of a formula template to use instead of generating one.                                                                                                                        |
-| `dry-run`     | `false`                                    | Render and check; push nothing.                                                                                                                                                     |
+| Input         | Default                             | Meaning                                                                                                                                                                                                              |
+| ------------- | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ssh-key`     | `''`                                | A deploy key with write access to the tap. Required unless `dry-run`.                                                                                                                                                |
+| `name`        | the repository's name               | Upstream name, as the assets are named, and the formula's name: lower-case letters, digits and hyphens.                                                                                                              |
+| `version`     | the tag without its v               | Formula version: digits and letters with `.`, `_` and `+`, no hyphen.                                                                                                                                                |
+| `tag`         | `github.ref_name`                   | The release tag, `vX.Y.Z`.                                                                                                                                                                                           |
+| `description` | `''`                                | One-line description. Required unless `template` is set.                                                                                                                                                             |
+| `homepage`    | the repository's URL                | Formula homepage.                                                                                                                                                                                                    |
+| `license`     | `''`                                | Whitespace-separated SPDX identifiers; several mean any of them. Required unless `template` is set.                                                                                                                  |
+| `binaries`    | the formula name                    | Whitespace-separated binaries in the tarball to install in `bin`.                                                                                                                                                    |
+| `completions` | `false`                             | Install bash, zsh and fish completions from `<name> --completions <shell>`. Needs `<name>` among `binaries`.                                                                                                         |
+| `man`         | `false`                             | Install the man page from `<name> --man`. Needs `<name>` among `binaries`.                                                                                                                                           |
+| `asset`       | `{NAME}-v{VERSION}-{TARGET}.tar.gz` | Asset name; `{VERSION}` and `{TARGET}` are required, `{NAME}` is the name.                                                                                                                                           |
+| `targets`     | `aarch64-apple-darwin`              | Whitespace-separated targets the release ships a tarball and `.sha256` for: `aarch64` and `x86_64` with `apple-darwin` or `unknown-linux-gnu`, both architectures of each OS named, or `aarch64-apple-darwin` alone. |
+| `template`    | `''`                                | Path of a formula template to use instead of generating one.                                                                                                                                                         |
+| `dry-run`     | `false`                             | Render and check; push nothing.                                                                                                                                                                                      |
 
 ### Outputs
 
@@ -519,8 +537,9 @@ beside it, holding the binaries at their top level.
 | `pushed`    | `true` when a commit was pushed, `false` for a dry run or when the tap was up to date. |
 
 Which repos fit which mode, from their `pkg/homebrew/<name>.rb.in` today (every
-one ships macOS tarballs for both architectures and no Linux one, so the
-defaults for `targets` and `asset` fit them all):
+one ships macOS tarballs and no Linux one, so the default `asset` fits them all;
+the default `targets` fits each once it ships Apple Silicon alone, and until
+then it passes both macOS targets):
 
 - **Generated**: crcbl, gpur, hjkl, hodl, inbx, krypt, lyr and pikr (a binary
   and a `--version` test), and tmxr, hrdr, infr and sqeel with

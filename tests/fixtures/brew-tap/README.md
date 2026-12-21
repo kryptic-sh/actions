@@ -12,7 +12,14 @@ Fixtures for the brew-tap action and `tests/brew-tap.sh`.
   `caveats` block the generated mode has no input for. `template-all/` is one
   for all four targets, in the `on_macos` and `on_linux` layout. The templates
   choose their url with `if Hardware::CPU.arm?`, the layout `brew style`
-  accepts.
+  accepts. `template-arm/` is one for `aarch64-apple-darwin` alone, its one
+  `url` and `sha256` among the header fields with `depends_on arch: :arm64`.
+  With `aarch64-apple-darwin` as the only target, `template/` is refused for its
+  `{SHA256_X86_64_DARWIN}` and `template-noplaceholder/` for its hard-coded
+  Intel download, and `template-arm-branch/` and `template-arm-onmacos/` for
+  putting the one url inside `if Hardware::CPU.arm?` (with no `else`) and inside
+  `on_macos`, which leaves some machine Homebrew loads the formula on without a
+  URL.
 - `template-bad/`, `template-stale/`, `template-noversion/`, `template-nosum/`,
   `template-wrongurl/`, `template-badclass/`, `template-extraurl/`,
   `template-noplaceholder/`, `template-swapped/` and `template-style/` are
