@@ -1,0 +1,303 @@
+name: rust-checks
+description: >-
+  Run a Rust workspace's standard checks in one job: toolchain and cache as
+  rust-setup sets them up, then fmt, doc, audit, deny and machete when asked,
+  clippy, build, nextest and the doc tests. A failing check does not stop the
+  others; the last step fails if any did, naming them.
+author: kryptic-sh
+
+inputs:
+  toolchain:
+    description: >-
+      Toolchain to install, as in `rust-setup`: empty follows the nearest
+      rust-toolchain.toml (or rust-toolchain) at or above `working-directory`,
+      and falls back to `stable`.
+    required: false
+    default: ''
+  working-directory:
+    description: >-
+      The workspace root: every check runs there, it is cached, and the
+      toolchain file is looked for in it and its parents.
+    required: false
+    default: '.'
+  fmt:
+    description: Run `cargo fmt --all -- --check` (installs rustfmt).
+    required: false
+    default: 'false'
+  doc:
+    description: >-
+      Run `cargo doc --workspace --no-deps --locked --keep-going`, with
+      `doc-rustdocflags` added to the job's `RUSTDOCFLAGS`. `--keep-going`
+      reports every crate's warnings in one run.
+    required: false
+    default: 'false'
+  doc-rustdocflags:
+    description: >-
+      Flags added to the job's `RUSTDOCFLAGS` for the doc check only, such as
+      `-D rustdoc::broken_intra_doc_links`. Empty adds none.
+    required: false
+    default: '-D warnings'
+  audit:
+    description: Run `cargo audit`.
+    required: false
+    default: 'false'
+  audit-version:
+    description: >-
+      Exact cargo-audit version, MAJOR.MINOR.PATCH. Empty means the
+      `cargo-audit` action's own default.
+    required: false
+    default: ''
+  deny:
+    description: Run `cargo deny --all-features check` against the repo's deny.toml.
+    required: false
+    default: 'false'
+  deny-version:
+    description: >-
+      Exact cargo-deny version, MAJOR.MINOR.PATCH. Empty means the `cargo-deny`
+      action's own default.
+    required: false
+    default: ''
+  machete:
+    description: Run `cargo machete`.
+    required: false
+    default: 'false'
+  machete-version:
+    description: >-
+      Exact cargo-machete version, MAJOR.MINOR.PATCH. Empty means the `machete`
+      action's own default.
+    required: false
+    default: ''
+  extra-clippy-args:
+    description: >-
+      Cargo arguments added to every clippy run, before `-- -D warnings`, such
+      as `--all-features`. Split on whitespace, with no quoting; a `--` is
+      refused. Arguments that select packages (`-p`, `--package`) replace
+      `--workspace` in every run.
+    required: false
+    default: ''
+  clippy-feature-sets:
+    description: >-
+      One extra clippy run per non-blank line, with that line's cargo arguments
+      added, such as `--features profile` or `-p my-cli --features profile`.
+      Split and refused as `extra-clippy-args` is, and a line that selects
+      packages runs without `--workspace`. Every line runs even when one fails,
+      all in one step.
+    required: false
+    default: ''
+  doc-tests:
+    description: >-
+      Run `cargo test --doc --workspace --locked`. Turn it off for a workspace
+      with no library target, where cargo refuses it.
+    required: false
+    default: 'true'
+  nextest-version:
+    description: >-
+      Exact cargo-nextest version to install, MAJOR.MINOR.PATCH, by
+      taiki-e/install-action against the checksum in its manifest.
+    required: false
+    default: '0.9.152'
+  rustflags:
+    description: >-
+      Value for `RUSTFLAGS`, as in `rust-setup`. Empty leaves it unset, so
+      `build.rustflags` in the repo's cargo config applies. A `RUSTFLAGS` the
+      job already sets wins.
+    required: false
+    default: ''
+  cache:
+    description: Cache cargo's registry and target directory with rust-cache.
+    required: false
+    default: 'true'
+  cache-on-failure:
+    description: >-
+      Whether rust-cache saves the cache when the job fails, `true` or `false`.
+    required: false
+    default: 'true'
+  save-if:
+    description: >-
+      Whether the cache is saved, `true` or `false`. `false` only restores it.
+    required: false
+    default: 'true'
+
+outputs:
+  setup-ok:
+    description: >-
+      `true` when every setup step (toolchain, cache, tool install) succeeded,
+      else `false`. A cache that fails to restore is logged as an error but
+      does not fail setup. A caller's own steps after this action gate on it.
+      Empty when the action's step itself was skipped.
+    value: ${{ steps.tools.outcome == 'success' }}
+  failed-checks:
+    description: >-
+      The checks that failed, space-separated, in the order they ran; `setup`
+      when setup failed and no check ran; empty when every check passed.
+    value: ${{ steps.verdict.outputs.failed }}
+  setup-step:
+    description: >-
+      The setup step that failed (`resolve`, `sync`, `install`, `pins` or
+      `tools`), or `unknown` when the last setup step was skipped with none
+      failed before it, or no setup outcome reached the verdict; empty when
+      setup succeeded.
+    value: ${{ steps.verdict.outputs.setup-step }}
+
+runs:
+  using: composite
+  steps:
+    # The toolchain, as rust-setup installs it. A composite action cannot call
+    # another action of this repository by a relative path (a local `uses:` is
+    # resolved in the caller's workspace), so its steps are repeated here and
+    # its script is called through the action's own path. tests/rust-checks.sh
+    # keeps them identical to rust-setup's, but for the lines it allows.
+    - id: resolve
+      shell: bash
+      env:
+        INPUT_TOOLCHAIN: ${{ inputs.toolchain }}
+        INPUT_WORKING_DIRECTORY: ${{ inputs.working-directory }}
+      run: bash "${{ github.action_path }}/../rust-setup/resolve-toolchain.sh"
+    - id: sync
+      if: steps.resolve.outputs.file != ''
+      shell: bash
+      working-directory: ${{ steps.resolve.outputs.src-dir }}
+      run: |
+        set -o pipefail
+        if command -v rustup >/dev/null; then
+          rustup toolchain install --no-self-update
+          name=$(rustup show active-toolchain | cut -d ' ' -f 1) || name=
+          if [ -z "$name" ]; then
+            echo "::error::rustup could not name the toolchain the file selects"
+            exit 1
+          fi
+          rustup toolchain install --no-self-update "$name"
+        fi
+    # Also restores the cache, with rust-cache, keyed by the job.
+    - id: install
+      uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      with:
+        toolchain: ${{ inputs.toolchain }}
+        components: ${{ inputs.fmt == 'true' && 'clippy,rustfmt' || 'clippy' }}
+        build-warnings: deny
+        rustflags: ${{ inputs.rustflags }}
+        rust-src-dir: ${{ steps.resolve.outputs.src-dir }}
+        cache-workspaces: ${{ inputs.working-directory }}
+        cache: ${{ inputs.cache }}
+        cache-on-failure: ${{ inputs.cache-on-failure }}
+        cache-save-if: ${{ inputs.save-if }}
+    - id: pins
+      shell: bash
+      env:
+        INPUT_NEXTEST_VERSION: ${{ inputs.nextest-version }}
+        INPUT_AUDIT: ${{ inputs.audit }}
+        INPUT_AUDIT_VERSION: ${{ inputs.audit-version }}
+        INPUT_DENY: ${{ inputs.deny }}
+        INPUT_DENY_VERSION: ${{ inputs.deny-version }}
+        INPUT_MACHETE: ${{ inputs.machete }}
+        INPUT_MACHETE_VERSION: ${{ inputs.machete-version }}
+      run: bash "${{ github.action_path }}/tools.sh"
+    # `fallback: none`, as in the check actions: a version missing from
+    # install-action's manifest fails rather than coming from cargo-binstall
+    # with no checksum to check.
+    - id: tools
+      uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+      with:
+        tool: ${{ steps.pins.outputs.tools }}
+        fallback: none
+
+    # The checks. Each runs once setup succeeded, whatever the ones before it
+    # did, and `continue-on-error` keeps its failure from ending the action:
+    # the verdict step at the end reads every outcome.
+    - id: fmt
+      if: ${{ !cancelled() && steps.tools.outcome == 'success' && inputs.fmt == 'true' }}
+      continue-on-error: true
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: cargo fmt --all -- --check
+    - id: doc
+      if: ${{ !cancelled() && steps.tools.outcome == 'success' && inputs.doc == 'true' }}
+      continue-on-error: true
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        INPUT_DOC_RUSTDOCFLAGS: ${{ inputs.doc-rustdocflags }}
+      run: |
+        flags=${RUSTDOCFLAGS:-}
+        if [ -n "$INPUT_DOC_RUSTDOCFLAGS" ]; then
+          flags="${flags:+$flags }$INPUT_DOC_RUSTDOCFLAGS"
+        fi
+        RUSTDOCFLAGS=$flags cargo doc --workspace --no-deps --locked --keep-going
+    - id: audit
+      if: ${{ !cancelled() && steps.tools.outcome == 'success' && inputs.audit == 'true' }}
+      continue-on-error: true
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: cargo audit
+    - id: deny
+      if: ${{ !cancelled() && steps.tools.outcome == 'success' && inputs.deny == 'true' }}
+      continue-on-error: true
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: cargo deny --all-features check
+    - id: machete
+      if: ${{ !cancelled() && steps.tools.outcome == 'success' && inputs.machete == 'true' }}
+      continue-on-error: true
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: cargo machete
+    - id: clippy
+      if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+      continue-on-error: true
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        INPUT_EXTRA_CLIPPY_ARGS: ${{ inputs.extra-clippy-args }}
+      run: bash "${{ github.action_path }}/clippy.sh"
+    - id: clippy-feature-sets
+      if: ${{ !cancelled() && steps.tools.outcome == 'success' && inputs.clippy-feature-sets != '' }}
+      continue-on-error: true
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        INPUT_EXTRA_CLIPPY_ARGS: ${{ inputs.extra-clippy-args }}
+        INPUT_FEATURE_SETS: ${{ inputs.clippy-feature-sets }}
+      run: bash "${{ github.action_path }}/clippy.sh" --feature-sets
+    - id: build
+      if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+      continue-on-error: true
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: cargo build --workspace --locked
+    - id: nextest
+      if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+      continue-on-error: true
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: cargo nextest run --workspace --locked
+    - id: doc-tests
+      if: ${{ !cancelled() && steps.tools.outcome == 'success' && inputs.doc-tests == 'true' }}
+      continue-on-error: true
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: cargo test --doc --workspace --locked
+
+    # Fails when setup failed, naming the setup step, or any check did. A
+    # check that is off is `skipped` and passes.
+    - id: verdict
+      if: ${{ !cancelled() }}
+      shell: bash
+      env:
+        SETUP_OUTCOMES: |
+          resolve=${{ steps.resolve.outcome }}
+          sync=${{ steps.sync.outcome }}
+          install=${{ steps.install.outcome }}
+          pins=${{ steps.pins.outcome }}
+          tools=${{ steps.tools.outcome }}
+        OUTCOMES: |
+          fmt=${{ steps.fmt.outcome }}
+          doc=${{ steps.doc.outcome }}
+          audit=${{ steps.audit.outcome }}
+          deny=${{ steps.deny.outcome }}
+          machete=${{ steps.machete.outcome }}
+          clippy=${{ steps.clippy.outcome }}
+          clippy-feature-sets=${{ steps.clippy-feature-sets.outcome }}
+          build=${{ steps.build.outcome }}
+          nextest=${{ steps.nextest.outcome }}
+          doc-tests=${{ steps.doc-tests.outcome }}
+      run: bash "${{ github.action_path }}/verdict.sh"

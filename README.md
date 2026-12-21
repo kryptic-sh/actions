@@ -16,6 +16,7 @@ is one directory at the repo root, so a caller writes
 | [`cargo-audit`](#cargo-deny-cargo-audit-and-machete) | Runs a pinned cargo-audit over the repo's `Cargo.lock`.                       |
 | [`machete`](#cargo-deny-cargo-audit-and-machete)     | Runs a pinned cargo-machete to find unused dependencies.                      |
 | [`rust-setup`](#rust-setup)                          | Installs a Rust toolchain, following `rust-toolchain.toml`, and caches cargo. |
+| [`rust-checks`](#rust-checks)                        | Runs fmt, doc, clippy, build, nextest, doc tests and more in one job.         |
 | [`miri`](#miri)                                      | Installs nightly with miri and runs `cargo miri test` over the repo.          |
 | [`ci-verdict`](#ci-verdict)                          | One pass/fail verdict over a workflow's `needs`, with a results table.        |
 
@@ -30,9 +31,10 @@ is one directory at the repo root, so a caller writes
 - **Every publishing action takes `dry-run`** (default `false`), so a caller can
   rehearse on pushes to `main` and publish on tags.
 - **Linux runners only** (`ubuntu-latest` and the like), except
-  [`rust-setup`](#rust-setup) (below): the scripts use GNU `date` and `sed -i`
-  and bash 4 features. `crates-publish` also needs cargo 1.90 or later, which
-  packages and publishes several `-p` crates at once.
+  [`rust-setup`](#rust-setup) and [`rust-checks`](#rust-checks) (below): the
+  scripts use GNU `date` and `sed -i` and bash 4 features. `crates-publish` also
+  needs cargo 1.90 or later, which packages and publishes several `-p` crates at
+  once.
 - The caller checks out the repository and installs the toolchain (Rust for
   `crates-publish`, `cargo-deny`, `cargo-audit` and `machete`, which
   [`rust-setup`](#rust-setup) does); those actions do neither. `miri` installs
@@ -887,6 +889,168 @@ clippy:
     - run: cargo clippy --all-targets --locked -- -D warnings
 ```
 
+## rust-checks
+
+A Rust workspace's standard checks in one job, so a repository can run one CI
+job per OS instead of a job per check. It sets up the toolchain as
+[`rust-setup`](#rust-setup) does, installs cargo-nextest, and runs each check as
+a step of its own, in this order:
+
+| Check                 | Command                                                                                       | Runs                              |
+| --------------------- | --------------------------------------------------------------------------------------------- | --------------------------------- |
+| `fmt`                 | `cargo fmt --all -- --check`                                                                  | with `fmt: 'true'`                |
+| `doc`                 | `cargo doc --workspace --no-deps --locked --keep-going`, `doc-rustdocflags` in `RUSTDOCFLAGS` | with `doc: 'true'`                |
+| `audit`               | `cargo audit`                                                                                 | with `audit: 'true'`              |
+| `deny`                | `cargo deny --all-features check`                                                             | with `deny: 'true'`               |
+| `machete`             | `cargo machete`                                                                               | with `machete: 'true'`            |
+| `clippy`              | `cargo clippy --workspace --all-targets --locked -- -D warnings`                              | always                            |
+| `clippy-feature-sets` | the same, once per line of `clippy-feature-sets`                                              | when `clippy-feature-sets` is set |
+| `build`               | `cargo build --workspace --locked`                                                            | always                            |
+| `nextest`             | `cargo nextest run --workspace --locked`                                                      | always                            |
+| `doc-tests`           | `cargo test --doc --workspace --locked`                                                       | unless `doc-tests: 'false'`       |
+
+- **A failing check does not stop the others.** Every check runs once setup has
+  succeeded, whatever the checks before it did, so one red run shows every
+  failure. The action's last step fails if any check failed, naming them
+  (`::error::rust-checks: failed: fmt nextest`), and the `failed-checks` output
+  lists them.
+- **A failed setup is `setup`.** Setup is the steps `resolve` (which toolchain),
+  `sync` (bring a toolchain file's channel up to date), `install` (the
+  toolchain, and the cache restore), `pins` (check the tool versions) and
+  `tools` (install them). If one fails, no check runs, the last step fails
+  naming that step
+  (`::error::rust-checks: setup failed at its 'install' step, so no check ran`),
+  `failed-checks` is `setup`, `setup-step` names the step and `setup-ok` is
+  `false`. A cache that cannot be restored is not a setup failure: `rust-cache`
+  logs an error and carries on, so the job builds from cold.
+- **The caller's later steps need `!cancelled()`.** When a check fails, the
+  action's step fails, so a later step with the default `if` (`success()`) is
+  skipped. A step that should run anyway, such as a repo's own test suite on the
+  same build, takes
+  `if: ${{ !cancelled() && steps.<id>.outputs.setup-ok == 'true' }}`: it runs
+  after a failed check, and not after a failed setup, when there is no toolchain
+  to run it with. The job still fails, from the action's step. When the action's
+  step is itself skipped, its outputs, `setup-ok` included, are empty, not
+  `false`.
+- **Setup is `rust-setup`'s**: the same steps, the same toolchain choice
+  (`toolchain`, then the nearest `rust-toolchain.toml`, then `stable`), the same
+  pinned `setup-rust-toolchain`, `CARGO_BUILD_WARNINGS=deny`, `rustflags` and
+  `rust-cache` keyed by the job, the runner's OS and architecture.
+  `tests/rust-checks.sh` fails when the two differ in anything but the lines it
+  lists. `clippy` is always installed, and `rustfmt` with `fmt`.
+  `save-if: ${{ github.ref == 'refs/heads/main' }}` saves the cache from `main`
+  only, and `cache-on-failure: 'false'` skips saving it from a failed job.
+- **Pinned tools.** cargo-nextest is installed at `nextest-version`, and
+  cargo-audit, cargo-deny and cargo-machete, when their check is on, at
+  `audit-version`, `deny-version` and `machete-version`. Each of those left
+  empty means the version the
+  [`cargo-audit`, `cargo-deny` and `machete`](#cargo-deny-cargo-audit-and-machete)
+  actions default to, so that default lives in one place. Every version must be
+  exact, and all are installed by `taiki-e/install-action` against its
+  manifest's checksums, as those actions do. Each check reads the repo's own
+  configuration (`deny.toml`, `.cargo/audit.toml`,
+  `[package.metadata.cargo-machete]`).
+- **Docs.** The doc check passes `--keep-going` (cargo 1.74 or later), so one
+  run reports the broken links of every crate, and adds `doc-rustdocflags`
+  (default `-D warnings`) to the job's `RUSTDOCFLAGS`, for that check only: a
+  repo that denies only some lints passes, say,
+  `-D rustdoc::broken_intra_doc_links -D rustdoc::private_intra_doc_links`.
+- **Clippy arguments.** `extra-clippy-args` is added to every clippy run (such
+  as `--all-features`), and each non-blank line of `clippy-feature-sets` is one
+  more run with that line added (`--features profile`, `--no-default-features`).
+  Both are split on whitespace with no quoting, and a `--` in either is refused:
+  the action passes `-D warnings` itself. Lints beyond that belong in the
+  workspace's `[lints]` table. All the feature-set runs are one step; every line
+  runs, and each failing one is named. A run whose arguments select packages
+  (`-p`, `--package`) leaves out `--workspace`, which would otherwise check
+  every member: `-p my-cli --features profile` checks `my-cli` alone.
+- **`--locked` everywhere**, so the repo must track `Cargo.lock`. nextest fails
+  a workspace with no tests, and `cargo test --doc` one with no library target;
+  turn `doc-tests` off for a workspace of binaries.
+- **Environment.** Variables the job sets in `env` reach every step of the
+  action, and so do those on the action's own step (`env:` beside `uses:`), for
+  that step only. Set in the job what the caller's own cargo steps need as well
+  (`RUSTFLAGS`, `CARGO_BUILD_WARNINGS`, a feature's variable), so the action and
+  those steps build the same way and reuse one build. `rustflags` sets
+  `RUSTFLAGS` for the action and the rest of the job, as in `rust-setup`; left
+  empty, `build.rustflags` in the repo's cargo config applies
+  (`target-cpu=native`, say). A `RUSTFLAGS` or `CARGO_BUILD_WARNINGS` the job or
+  the step sets wins over `rustflags` and the action's `deny`. Variables whose
+  names start with `CARGO`, `RUST`, `CC`, `CFLAGS`, `CXX` or `CMAKE` are part of
+  the cache key.
+- **`PATH` is only added to.** The setup and the tool install add directories
+  through `GITHUB_PATH` (cargo's `bin`, when rustup has to be installed, and
+  install-action's), which puts them in front of `PATH`, and never set `PATH`
+  itself, so a tool the caller installed before the action, such as `glslc` for
+  a build script, is still found by the checks and by the steps after it.
+- **Runners.** The self-test runs it on `ubuntu-latest`, `macos-latest` and
+  `windows-latest`. Give `working-directory` as a path relative to the
+  workspace: it is every check's working directory, which on Windows must be a
+  native path.
+
+### Inputs
+
+| Input                 | Default                       | Meaning                                                                   |
+| --------------------- | ----------------------------- | ------------------------------------------------------------------------- |
+| `toolchain`           | `''`                          | Toolchain to install; empty follows the toolchain file, then `stable`.    |
+| `working-directory`   | `.`                           | The workspace root: where every check runs, and the workspace to cache.   |
+| `fmt`                 | `false`                       | Check formatting (installs `rustfmt`).                                    |
+| `doc`                 | `false`                       | Build the docs with `--keep-going`.                                       |
+| `doc-rustdocflags`    | `-D warnings`                 | Added to the job's `RUSTDOCFLAGS` for the doc check; empty adds none.     |
+| `audit`               | `false`                       | Run cargo-audit.                                                          |
+| `audit-version`       | `''`                          | Exact cargo-audit version; empty is the `cargo-audit` action's default.   |
+| `deny`                | `false`                       | Run cargo-deny.                                                           |
+| `deny-version`        | `''`                          | Exact cargo-deny version; empty is the `cargo-deny` action's default.     |
+| `machete`             | `false`                       | Run cargo-machete.                                                        |
+| `machete-version`     | `''`                          | Exact cargo-machete version; empty is the `machete` action's default.     |
+| `extra-clippy-args`   | `''`                          | Cargo arguments added to every clippy run.                                |
+| `clippy-feature-sets` | `''`                          | One more clippy run per non-blank line, with that line's arguments added. |
+| `doc-tests`           | `true`                        | Run the doc tests.                                                        |
+| `nextest-version`     | see the action's `action.yml` | Exact cargo-nextest version, `MAJOR.MINOR.PATCH`.                         |
+| `rustflags`           | `''`                          | `RUSTFLAGS`; empty leaves it unset.                                       |
+| `cache`               | `true`                        | Cache cargo with `rust-cache`.                                            |
+| `cache-on-failure`    | `true`                        | `false` does not save the cache from a failed job.                        |
+| `save-if`             | `true`                        | `false` restores the cache and never saves it.                            |
+
+### Outputs
+
+| Output          | Meaning                                                                                                                                                                         |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `setup-ok`      | `true` when every setup step succeeded, else `false`; empty when the action's step was skipped.                                                                                 |
+| `failed-checks` | The checks that failed, space-separated, in the order they ran; `setup` when setup failed; empty when every check passed.                                                       |
+| `setup-step`    | The setup step that failed (`resolve`, `sync`, `install`, `pins` or `tools`), or `unknown` when setup did not succeed but no step is marked failed; empty when setup succeeded. |
+
+```yaml
+checks:
+  name: checks (${{ matrix.os }})
+  runs-on: ${{ matrix.os }}
+  timeout-minutes: 45
+  strategy:
+    fail-fast: false
+    matrix:
+      os: [ubuntu-latest, macos-latest, windows-latest]
+  env:
+    RUSTFLAGS: -D warnings
+  steps:
+    - uses: actions/checkout@<sha> # vX.Y.Z
+      with:
+        persist-credentials: false
+    - id: checks
+      uses: kryptic-sh/actions/rust-checks@v0.8.0
+      with:
+        fmt: ${{ matrix.os == 'ubuntu-latest' }}
+        doc: ${{ matrix.os == 'ubuntu-latest' }}
+        deny: ${{ matrix.os == 'ubuntu-latest' }}
+        clippy-feature-sets: |
+          -p my-cli --features profile
+        cache-on-failure: 'false'
+        save-if: ${{ github.ref == 'refs/heads/main' }}
+    # Runs after a failed check too, but not without a toolchain.
+    - name: Platform tests
+      if: ${{ !cancelled() && steps.checks.outputs.setup-ok == 'true' }}
+      run: cargo test -p my-platform-crate --locked -- --include-ignored
+```
+
 ## miri
 
 Runs the repo's tests under Miri, which interprets them and reports undefined
@@ -1081,11 +1245,16 @@ an older channel in `rust-toolchain.toml`, and must report that one, then be
 overridden by an input; `miri` runs on a fixture with undefined behaviour
 (`tests/fixtures/miri/ub`) that must fail with Miri's own message, and on a
 clean one; `ci-verdict` runs on a real `needs` of a succeeded and a skipped job
-and on synthetic ones. The check actions run on fixtures that pass and fixtures
-that fail (`tests/fixtures/checks/`: a disallowed licence, a lockfile pinning a
-crate with a RustSec advisory, an unused dependency), and a version that is not
-exact must be refused. The test scripts run locally too (`tests/alpine-apk.sh`
-and `tests/aur-bin.sh` need docker and network;
+and on synthetic ones. `rust-checks` runs every check on a fixture that passes
+them (`tests/fixtures/rust-checks`) on Linux, macOS and Windows, and on the same
+fixture with failures planted, where exactly the planted checks must be named,
+with the doc tests off, and with a setup that fails at the tool install and at
+the toolchain, where it must report `setup` and the step, and run no check. The
+check actions run on fixtures that pass and fixtures that fail
+(`tests/fixtures/checks/`: a disallowed licence, a lockfile pinning a crate with
+a RustSec advisory, an unused dependency), and a version that is not exact must
+be refused. The test scripts run locally too (`tests/alpine-apk.sh` and
+`tests/aur-bin.sh` need docker and network;
 `tests/check-fixtures.sh [deny|audit|machete]` needs those tools on `PATH`, and
 network for the advisory database; `tests/miri-fixtures.sh` needs
 `rustup toolchain install nightly --component miri`):
@@ -1098,6 +1267,7 @@ tests/aur-bin.sh
 tests/check-actions.sh
 tests/check-fixtures.sh
 tests/rust-actions.sh
+tests/rust-checks.sh
 tests/ci-verdict.sh
 tests/miri-script.sh
 tests/warnings-fixture.sh deny   # needs cargo 1.97 or later

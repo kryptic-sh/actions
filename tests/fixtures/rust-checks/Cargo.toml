@@ -1,0 +1,11 @@
+[package]
+name = "kryptic-actions-fixture-rust-checks"
+version = "0.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[features]
+# Adds a function clippy warns about and rustc does not, for the planted run's
+# `clippy-feature-sets`.
+planted = []

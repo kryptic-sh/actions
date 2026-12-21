@@ -43,9 +43,9 @@ jobs:
       - name: Check every script
         run:
           shellcheck alpine-apk/*.sh aur-bin/*.sh brew-tap/*.sh ci-verdict/*.sh
-          crates-publish/*.sh github-release/*.sh miri/*.sh rust-setup/*.sh
-          scoop-bucket/*.sh lib/*.sh tests/*.sh tests/fixtures/alpine-apk/*.sh
-          tests/fixtures/alpine-apk/fixtool
+          crates-publish/*.sh github-release/*.sh miri/*.sh rust-checks/*.sh
+          rust-setup/*.sh scoop-bucket/*.sh lib/*.sh tests/*.sh
+          tests/fixtures/alpine-apk/*.sh tests/fixtures/alpine-apk/fixtool
           tests/fixtures/alpine-apk/fixtool-extra
 
   # The script's own logic against a local crates.io stand-in: ordering,
@@ -147,6 +147,19 @@ jobs:
         with:
           persist-credentials: false
       - run: tests/rust-actions.sh
+
+  # rust-checks' scripts and action.yml, with a cargo stand-in: the tools it
+  # installs at the check actions' pins, the clippy runs, the verdict, and its
+  # setup kept the same as rust-setup's.
+  test-rust-checks-script:
+    name: test rust-checks script
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: tests/rust-checks.sh
 
   # miri/run.sh against a cargo stand-in: one invocation per line, and none of
   # them handed the script's stdin.
@@ -1659,6 +1672,179 @@ jobs:
           test "$BAD" = failure
           test "$FILTERED" = success
 
+  # rust-checks as a caller runs it, one job per OS: every check on, over a
+  # fixture they all pass. A tool the caller put on PATH before it must still
+  # be there after: the setup only adds to PATH.
+  selftest-rust-checks:
+    name: self-test rust-checks (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    env:
+      FIXTURE: tests/fixtures/rust-checks
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Put a caller's tool on PATH
+        run: |
+          mkdir -p "$RUNNER_TEMP/caller-bin"
+          printf '#!/bin/sh\necho caller-tool\n' >"$RUNNER_TEMP/caller-bin/caller-tool"
+          chmod +x "$RUNNER_TEMP/caller-bin/caller-tool"
+          echo "$RUNNER_TEMP/caller-bin" >>"$GITHUB_PATH"
+      - id: checks
+        uses: ./rust-checks
+        with:
+          working-directory: ${{ env.FIXTURE }}
+          fmt: 'true'
+          doc: 'true'
+          audit: 'true'
+          deny: 'true'
+          machete: 'true'
+          # A version input over the cargo-deny action's default.
+          deny-version: 0.19.7
+          clippy-feature-sets: --no-default-features
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Check every check passed
+        env:
+          SETUP_OK: ${{ steps.checks.outputs.setup-ok }}
+          FAILED: ${{ steps.checks.outputs.failed-checks }}
+        run: |
+          test "$SETUP_OK" = true
+          test -z "$FAILED"
+          # The tools the action installed, and the docs the doc check built.
+          cargo nextest --version
+          cargo audit --version
+          cargo deny --version | tr ' ' '\n' | grep -Fx 0.19.7
+          cargo machete --version
+          test -f "$FIXTURE/target/doc/kryptic_actions_fixture_rust_checks/index.html"
+          test "$(caller-tool)" = caller-tool
+
+  # The same fixture with a failure planted in six of the checks: each is
+  # found, the checks after a failed one still run, and only the last step
+  # fails. Then the doc tests turned off, and two setups that fail, at the
+  # tool install and at the toolchain, where no check runs.
+  selftest-rust-checks-planted:
+    name: self-test rust-checks planted failures
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      FIXTURE: tests/fixtures/rust-checks
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Formatting rustfmt would change and a link to nothing, which rustdoc
+      # warns about, both above the test module (clippy warns about items
+      # after it), and a licence deny.toml does not allow. None touches the
+      # lockfile, so every other check still builds.
+      - name: Plant failures for fmt, doc and deny
+        working-directory: ${{ env.FIXTURE }}
+        run: |
+          sed -i -e '/^#\[cfg(test)\]$/i pub fn  badly_formatted( ) {}' \
+            -e '/^#\[cfg(test)\]$/i /// See [nothing_here].\npub fn broken_link() {}\n' src/lib.rs
+          grep -qxF 'pub fn  badly_formatted( ) {}' src/lib.rs
+          grep -qxF 'pub fn broken_link() {}' src/lib.rs
+          sed -i 's/^license = "MIT"$/license = "Apache-2.0"/' Cargo.toml
+          grep -qxF 'license = "Apache-2.0"' Cargo.toml
+      # The fixture plants the rest: `--features planted` gives clippy a
+      # needless `return`, and RUST_CHECKS_PLANTED fails a unit test and a doc
+      # test. It is set on this step only, so their failing shows that a
+      # `uses:` step's own `env` reaches the action's steps.
+      - id: planted
+        continue-on-error: true
+        uses: ./rust-checks
+        env:
+          RUST_CHECKS_PLANTED: '1'
+        with:
+          working-directory: ${{ env.FIXTURE }}
+          fmt: 'true'
+          doc: 'true'
+          audit: 'true'
+          deny: 'true'
+          machete: 'true'
+          clippy-feature-sets: --features planted
+          cache: 'false'
+      # The doc test would fail under RUST_CHECKS_PLANTED, so only nextest
+      # failing shows it was not run.
+      - id: nodoctests
+        continue-on-error: true
+        uses: ./rust-checks
+        env:
+          RUST_CHECKS_PLANTED: '1'
+        with:
+          working-directory: ${{ env.FIXTURE }}
+          doc-tests: 'false'
+          cache: 'false'
+      # Every check on, and none may run: the verdict names one that did.
+      # 0.0.1 is exact, so the version check passes, and missing from
+      # install-action's manifest, so the install, the last setup step, fails.
+      - id: badtool
+        continue-on-error: true
+        uses: ./rust-checks
+        with:
+          working-directory: ${{ env.FIXTURE }}
+          fmt: 'true'
+          doc: 'true'
+          audit: 'true'
+          deny: 'true'
+          machete: 'true'
+          clippy-feature-sets: --features planted
+          nextest-version: 0.0.1
+          cache: 'false'
+      - id: badtoolchain
+        continue-on-error: true
+        uses: ./rust-checks
+        with:
+          working-directory: ${{ env.FIXTURE }}
+          toolchain: no-such-toolchain
+          fmt: 'true'
+          doc: 'true'
+          audit: 'true'
+          deny: 'true'
+          machete: 'true'
+          clippy-feature-sets: --features planted
+          cache: 'false'
+      - name: Check each failure was found, and the setup failures
+        env:
+          PLANTED: ${{ steps.planted.outcome }}
+          PLANTED_SETUP_OK: ${{ steps.planted.outputs.setup-ok }}
+          PLANTED_FAILED: ${{ steps.planted.outputs.failed-checks }}
+          PLANTED_SETUP_STEP: ${{ steps.planted.outputs.setup-step }}
+          NODOCTESTS: ${{ steps.nodoctests.outcome }}
+          NODOCTESTS_FAILED: ${{ steps.nodoctests.outputs.failed-checks }}
+          BADTOOL: ${{ steps.badtool.outcome }}
+          BADTOOL_SETUP_OK: ${{ steps.badtool.outputs.setup-ok }}
+          BADTOOL_FAILED: ${{ steps.badtool.outputs.failed-checks }}
+          BADTOOL_SETUP_STEP: ${{ steps.badtool.outputs.setup-step }}
+          BADTOOLCHAIN: ${{ steps.badtoolchain.outcome }}
+          BADTOOLCHAIN_SETUP_OK: ${{ steps.badtoolchain.outputs.setup-ok }}
+          BADTOOLCHAIN_FAILED: ${{ steps.badtoolchain.outputs.failed-checks }}
+          BADTOOLCHAIN_SETUP_STEP: ${{ steps.badtoolchain.outputs.setup-step }}
+        run: |
+          test "$PLANTED" = failure
+          test "$PLANTED_SETUP_OK" = true
+          test -z "$PLANTED_SETUP_STEP"
+          # Plain clippy, the build, audit and machete pass; the doc tests,
+          # the last check, ran after five had failed.
+          test "$PLANTED_FAILED" = 'fmt doc deny clippy-feature-sets nextest doc-tests'
+          test "$NODOCTESTS" = failure
+          test "$NODOCTESTS_FAILED" = nextest
+          test "$BADTOOL" = failure
+          test "$BADTOOL_SETUP_OK" = false
+          test "$BADTOOL_FAILED" = setup
+          test "$BADTOOL_SETUP_STEP" = tools
+          test "$BADTOOLCHAIN" = failure
+          test "$BADTOOLCHAIN_SETUP_OK" = false
+          test "$BADTOOLCHAIN_FAILED" = setup
+          test "$BADTOOLCHAIN_SETUP_STEP" = install
+
   # Two trivial jobs give ci-verdict a real `needs`: one that succeeds and one
   # that is skipped. Failed and cancelled results cannot be made on purpose in
   # a run that must stay green, so the synthetic ones are in the self-test.
@@ -1759,6 +1945,7 @@ jobs:
       - test-scoop-bucket-script
       - test-check-actions-script
       - test-rust-actions-script
+      - test-rust-checks-script
       - test-miri-script
       - test-ci-verdict-script
       - selftest-crates-publish
@@ -1779,6 +1966,8 @@ jobs:
       - selftest-rust-setup-moving
       - selftest-rust-setup-warnings
       - selftest-miri
+      - selftest-rust-checks
+      - selftest-rust-checks-planted
       - selftest-ci-verdict
     if: always()
     runs-on: ubuntu-latest
