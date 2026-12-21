@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-22
+
 ### Added
 
 - `rust-checks`: `features`, `all-features` and `no-default-features` inputs,
@@ -17,13 +19,15 @@ and this project adheres to
   command is the same as before. Clippy does not take them (its features stay in
   `extra-clippy-args` and `clippy-feature-sets`). `features` must be ASCII
   feature names (`name`, `package/name` or `package?/name`) separated by commas
-  or whitespace, `all-features` is refused beside either of the others, and a
-  refused input fails setup at its `pins` step before any check runs.
+  or whitespace, `all-features` is refused beside either of the others, the two
+  booleans refuse anything but `true` or `false`, and a refused input fails
+  setup at its `pins` step before any check runs.
 - `rust-checks`: a `nextest-args` input, added to `cargo nextest run` alone,
-  such as `--no-fail-fast`. Before any `--`, arguments that select packages or
-  the workspace (`-p`, `--package`, `--workspace`, `--all`, `--exclude`,
-  `--manifest-path`) or features (`-F`, `--features`, `--all-features`,
-  `--no-default-features`) fail setup at its `pins` step.
+  such as `--no-fail-fast`, split on whitespace with no quoting. Before any
+  `--`, arguments that select packages or the workspace (`-p`, `--package`,
+  `--workspace`, `--all`, `--exclude`, `--manifest-path`) or features (`-F`,
+  `--features`, `--all-features`, `--no-default-features`) fail setup at its
+  `pins` step.
 
 ## [0.8.0] - 2026-12-22
 
@@ -491,7 +495,8 @@ and this project adheres to
   not expanded), `token` (default `github.token`, needs contents write),
   `overwrite`, `dry-run` (print the body and file list, create nothing).
 
-[Unreleased]: https://github.com/kryptic-sh/actions/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/kryptic-sh/actions/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/kryptic-sh/actions/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/kryptic-sh/actions/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/kryptic-sh/actions/compare/v0.6.4...v0.7.0
 [0.6.4]: https://github.com/kryptic-sh/actions/compare/v0.6.3...v0.6.4
