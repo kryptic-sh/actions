@@ -900,9 +900,9 @@ deps:
     - uses: actions/checkout@<sha> # vX.Y.Z
       with:
         persist-credentials: false
-    - uses: kryptic-sh/actions/cargo-deny@v0.7.0
-    - uses: kryptic-sh/actions/cargo-audit@v0.7.0
-    - uses: kryptic-sh/actions/machete@v0.7.0
+    - uses: kryptic-sh/actions/cargo-deny@v0.8.0
+    - uses: kryptic-sh/actions/cargo-audit@v0.8.0
+    - uses: kryptic-sh/actions/machete@v0.8.0
 ```
 
 The check actions, `miri` and the packaging actions call the scripts in `lib/`
@@ -1000,7 +1000,7 @@ clippy:
     - uses: actions/checkout@<sha> # vX.Y.Z
       with:
         persist-credentials: false
-    - uses: kryptic-sh/actions/rust-setup@v0.7.0
+    - uses: kryptic-sh/actions/rust-setup@v0.8.0
       with:
         components: clippy
     - run: cargo clippy --all-targets --locked -- -D warnings
@@ -1234,7 +1234,7 @@ miri:
     - uses: actions/checkout@<sha> # vX.Y.Z
       with:
         persist-credentials: false
-    - uses: kryptic-sh/actions/miri@v0.7.0
+    - uses: kryptic-sh/actions/miri@v0.8.0
       with:
         miriflags: -Zmiri-disable-isolation
         tests: |
@@ -1257,7 +1257,7 @@ ci-result:
   runs-on: ubuntu-latest
   timeout-minutes: 5
   steps:
-    - uses: kryptic-sh/actions/ci-verdict@v0.7.0
+    - uses: kryptic-sh/actions/ci-verdict@v0.8.0
       with:
         needs: ${{ toJSON(needs) }}
 ```
@@ -1318,12 +1318,12 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@<sha> # vX.Y.Z
-      - uses: kryptic-sh/actions/github-release@v0.7.0
+      - uses: kryptic-sh/actions/github-release@v0.8.0
         with:
           files: |
             dist/*.tar.gz
             dist/SHA256SUMS
-      - uses: kryptic-sh/actions/crates-publish@v0.7.0
+      - uses: kryptic-sh/actions/crates-publish@v0.8.0
         with:
           token: ${{ secrets.CARGO_REGISTRY_TOKEN }}
 ```
@@ -1345,7 +1345,7 @@ rehearse-release:
     contents: read
   steps:
     - uses: actions/checkout@<sha> # vX.Y.Z
-    - uses: kryptic-sh/actions/crates-publish@v0.7.0
+    - uses: kryptic-sh/actions/crates-publish@v0.8.0
       with:
         dry-run: 'true'
 ```

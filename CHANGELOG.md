@@ -8,43 +8,50 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-22
+
 ### Added
 
 - `rust-checks`: a Rust workspace's standard checks in one job, for a CI job per
-  OS. It sets up the toolchain and cache with `rust-setup`'s steps (with
-  `rustflags`, `cache`, `cache-on-failure` and `save-if` inputs), installs a
-  pinned cargo-nextest, then runs each check as its own step: `fmt`, `doc`
+  OS. Every check runs in `working-directory` (default `.`), the workspace root,
+  which is also what is cached. It sets up the toolchain and cache with
+  `rust-setup`'s steps (with a `toolchain` input that, when empty, follows the
+  nearest `rust-toolchain.toml` or `rust-toolchain` at or above
+  `working-directory` and falls back to `stable`, and `rustflags`, `cache`,
+  `cache-on-failure` and `save-if` inputs), installs cargo-nextest at the pinned
+  `nextest-version`, then runs each check as its own step: `fmt`, `doc`
   (`--keep-going`, with `doc-rustdocflags`), `audit`, `deny` and `machete` when
   their input is `true` (at `audit-version`, `deny-version` and
   `machete-version`, or their own action's default when empty), clippy (plus one
   run per line of `clippy-feature-sets`, with `extra-clippy-args` added to every
   run, and without `--workspace` for a run that selects packages with `-p` or
   already passes `--workspace` or its alias `--all`), `cargo build`,
-  `cargo nextest run` and the doc tests, all with `--locked`. A failing check
-  does not stop the ones after it; the last step fails naming every failed
-  check, also given as the `failed-checks` output, which is `setup` when setup
-  failed and no check ran; the `setup-step` output names the setup step that
-  failed. `setup-ok` says whether setup succeeded, for a caller's own later
-  steps to gate on with `!cancelled()`.
+  `cargo nextest run` and, unless `doc-tests` is `false`, the doc tests, all
+  with `--locked`. A failing check does not stop the ones after it; the last
+  step fails naming every failed check, also given as the `failed-checks`
+  output, which is `setup` when setup failed and no check ran; the `setup-step`
+  output names the setup step that failed. `setup-ok` says whether setup
+  succeeded, for a caller's own later steps to gate on with `!cancelled()`.
 - `alpine-apk`, `aur-bin`, `brew-tap`, `scoop-bucket`: package metadata from the
   packaged crate's `Cargo.toml`, read with `cargo metadata --no-deps` in the new
   `working-directory` input from the workspace member named by the new `package`
   input (default the `name` input). An input still wins; an empty one takes
-  Cargo's `description`, `license`, `homepage` (else `repository` without a
-  trailing `.git`, else the GitHub URL), first `authors` entry (the maintainer)
-  and bin targets (else the name); a value neither gives fails naming the Cargo
-  key to add. A `license` of identifiers joined by `OR` becomes `aur-bin`'s
-  array, `brew-tap`'s `any_of:` and `scoop-bucket`'s `|` list, and stays an
-  expression for `alpine-apk`; `AND`, `WITH`, parentheses or a `license-file`
-  alone fail. A missing `cargo`, a failing `cargo metadata` or a `package` that
-  is not a workspace member fails the action.
+  Cargo's `description` (with ` (binary release)` added for `aur-bin`; a
+  `description` input is used exactly as given), `license`, `homepage` (else
+  `repository` without a trailing `.git`, else the GitHub URL), first `authors`
+  entry (the maintainer) and bin targets (else the name); a value neither gives
+  fails naming the Cargo key to add. A `license` of identifiers joined by `OR`
+  becomes `aur-bin`'s array, `brew-tap`'s `any_of:` and `scoop-bucket`'s `|`
+  list, and stays an expression for `alpine-apk`; `AND`, `WITH`, parentheses or
+  a `license-file` alone fail. A missing `cargo`, a failing `cargo metadata` or
+  a `package` that is not a workspace member fails the action.
 - The same four: a `[package.metadata.kryptic]` table in the packaged crate for
-  what Cargo has no field for: `completions` and `man`, `aur.depends`,
-  `aur.optdepends`, `alpine.depends`, `scoop.depends`, `scoop.notes` and
-  `brew.description` (used by `brew-tap` in place of the crate's description).
-  An unknown key or a value of the wrong type fails the action.
-- The same four: a real run fails when the package's Cargo `version` is not the
-  tag without its `v`; a dry run warns.
+  what Cargo has no field for, each the default of the matching input:
+  `completions` and `man` (for `alpine-apk`, `aur-bin` and `brew-tap`, else
+  `false` as before), `aur.depends`, `aur.optdepends`, `alpine.depends`,
+  `scoop.depends`, `scoop.notes` and `brew.description` (used by `brew-tap` in
+  place of the crate's description). An unknown key or a value of the wrong type
+  fails the action.
 - The same four: templates get `{NAME}`, `{DESCRIPTION}`, `{LICENSE}` and
   `{HOMEPAGE}` (and `{MAINTAINER}` for `aur-bin` and `alpine-apk`) filled from
   the same values a generated file uses, escaped for a JSON string in
@@ -68,9 +75,10 @@ and this project adheres to
 - **Breaking:** `alpine-apk`, `aur-bin`, `brew-tap`, `scoop-bucket`: the caller
   must check the repository out (`actions/checkout`) and have `cargo` on the
   runner, even with every metadata input given: the package's `Cargo.toml` is
-  always read, for the version check if nothing else. A repo whose root is not
-  the workspace passes `working-directory`; one whose packaged crate is not
-  named after the repository passes `package`.
+  always read, and a real run fails when its `version` is not the tag without
+  its `v` (a dry run warns). A repo whose root is not the workspace passes
+  `working-directory`; one whose packaged crate is not named after the
+  repository passes `package`.
 - **Breaking:** `aur-bin`, `alpine-apk`: the `maintainer` defaults
   (`kryptic.sh <hello at kryptic dot sh>` and `mxaddict <mxaddict@kryptic.sh>`)
   are gone. The maintainer is the first of the crate's `authors`, written as it
@@ -78,23 +86,25 @@ and this project adheres to
 - **Breaking:** `aur-bin`: a `LICENSE` in `files` fails, since the action now
   writes the AUR repository's `LICENSE` itself. Drop `pkg/aur/LICENSE` from
   `files`.
-- **Breaking:** `aur-bin`: a description taken from Cargo gets
-  ` (binary release)` added; a `description` input is used exactly as given, as
-  before.
 - **Breaking:** `alpine-apk`, `aur-bin`, `brew-tap`, `scoop-bucket`: `binaries`
   defaults to every bin target of the package, not to the name. A crate with a
   bin target its release archive does not hold must pass `binaries`, or the
   install fails.
-- `alpine-apk`, `aur-bin`, `brew-tap`: `completions` and `man` default to the
-  crate's `[package.metadata.kryptic]` values, else `false`, rather than
-  `false`.
+- **Breaking:** `alpine-apk`, `aur-bin`, `brew-tap`, `scoop-bucket`: with no
+  `url` or `homepage` input, the homepage is the crate's `homepage`, else its
+  `repository` without a trailing `.git`, and only then the GitHub URL it always
+  was. A crate that sets either publishes a different homepage with no input
+  changed, and in `brew-tap` that value must also pass the formula text check
+  and `brew style`. Pass `url` (`alpine-apk`, `aur-bin`) or `homepage`
+  (`brew-tap`, `scoop-bucket`) to keep the old one.
 
 ### Fixed
 
 - `cargo-audit`: the install failed on Windows runners without `unzip`, which
   `windows-latest` no longer has (actions/runner-images#15504): cargo-audit's
-  Windows release is a zip. Every action now pins `taiki-e/install-action`
-  v2.91.5, which unpacks it with `7z` when `unzip` is missing.
+  Windows release is a zip. `cargo-audit`, `cargo-deny` and `machete` now pin
+  `taiki-e/install-action` v2.91.5, which unpacks it with `7z` when `unzip` is
+  missing.
 
 ## [0.7.0] - 2026-12-22
 
@@ -464,7 +474,8 @@ and this project adheres to
   not expanded), `token` (default `github.token`, needs contents write),
   `overwrite`, `dry-run` (print the body and file list, create nothing).
 
-[Unreleased]: https://github.com/kryptic-sh/actions/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/kryptic-sh/actions/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/kryptic-sh/actions/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/kryptic-sh/actions/compare/v0.6.4...v0.7.0
 [0.6.4]: https://github.com/kryptic-sh/actions/compare/v0.6.3...v0.6.4
 [0.6.3]: https://github.com/kryptic-sh/actions/compare/v0.6.2...v0.6.3
