@@ -89,6 +89,13 @@ and this project adheres to
   crate's `[package.metadata.kryptic]` values, else `false`, rather than
   `false`.
 
+### Fixed
+
+- `cargo-audit`: the install failed on Windows runners without `unzip`, which
+  `windows-latest` no longer has (actions/runner-images#15504): cargo-audit's
+  Windows release is a zip. Every action now pins `taiki-e/install-action`
+  v2.91.5, which unpacks it with `7z` when `unzip` is missing.
+
 ## [0.7.0] - 2026-12-22
 
 ### Added

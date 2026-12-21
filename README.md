@@ -1105,7 +1105,9 @@ a step of its own, in this order:
 - **Runners.** The self-test runs it on `ubuntu-latest`, `macos-latest` and
   `windows-latest`. Give `working-directory` as a path relative to the
   workspace: it is every check's working directory, which on Windows must be a
-  native path.
+  native path. cargo-audit's Windows release is a zip, which install-action
+  unpacks with `unzip` or, where there is none (as on `windows-latest`), with
+  `7z`; a Windows runner with neither fails the install when `audit` is on.
 
 ### Inputs
 
