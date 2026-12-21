@@ -8,6 +8,23 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- `rust-checks`: `features`, `all-features` and `no-default-features` inputs,
+  passed as `--features`, `--all-features` and `--no-default-features` to the
+  doc, build, nextest and doc-tests checks, so a workspace that tests an opt-in
+  feature keeps that coverage. Left empty and `false`, the default, every
+  command is the same as before. Clippy does not take them (its features stay in
+  `extra-clippy-args` and `clippy-feature-sets`). `features` must be ASCII
+  feature names (`name`, `package/name` or `package?/name`) separated by commas
+  or whitespace, `all-features` is refused beside either of the others, and a
+  refused input fails setup at its `pins` step before any check runs.
+- `rust-checks`: a `nextest-args` input, added to `cargo nextest run` alone,
+  such as `--no-fail-fast`. Before any `--`, arguments that select packages or
+  the workspace (`-p`, `--package`, `--workspace`, `--all`, `--exclude`,
+  `--manifest-path`) or features (`-F`, `--features`, `--all-features`,
+  `--no-default-features`) fail setup at its `pins` step.
+
 ## [0.8.0] - 2026-12-22
 
 ### Added

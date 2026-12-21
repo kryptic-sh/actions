@@ -1783,8 +1783,9 @@ jobs:
           test "$FILTERED" = success
 
   # rust-checks as a caller runs it, one job per OS: every check on, over a
-  # fixture they all pass. A tool the caller put on PATH before it must still
-  # be there after: the setup only adds to PATH.
+  # fixture they all pass, with `all-features` and `nextest-args`. A tool the
+  # caller put on PATH before it must still be there after: the setup only
+  # adds to PATH.
   selftest-rust-checks:
     name: self-test rust-checks (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -1820,6 +1821,11 @@ jobs:
           # A version input over the cargo-deny action's default.
           deny-version: 0.19.7
           clippy-feature-sets: --no-default-features
+          # The fixture's `planted` feature for doc, build, nextest and the doc
+          # tests. Clippy does not take it, so the needless `return` it plants is
+          # not linted.
+          all-features: 'true'
+          nextest-args: --no-fail-fast
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Check every check passed
         env:
@@ -1834,12 +1840,17 @@ jobs:
           cargo deny --version | tr ' ' '\n' | grep -Fx 0.19.7
           cargo machete --version
           test -f "$FIXTURE/target/doc/kryptic_actions_fixture_rust_checks/index.html"
+          # What only the `planted` feature compiles, in the docs and in the
+          # tests nextest ran (its JUnit report, as the fixture configures).
+          test -f "$FIXTURE/target/doc/kryptic_actions_fixture_rust_checks/fn.planted.html"
+          grep -qF '<testcase name="tests::planted_feature"' "$FIXTURE/target/nextest/default/junit.xml"
           test "$(caller-tool)" = caller-tool
 
   # The same fixture with a failure planted in six of the checks: each is
   # found, the checks after a failed one still run, and only the last step
-  # fails. Then the doc tests turned off, and two setups that fail, at the
-  # tool install and at the toolchain, where no check runs.
+  # fails. Then the doc tests turned off, and three setups that fail, at a
+  # refused feature input, the tool install and the toolchain, where no check
+  # runs.
   selftest-rust-checks-planted:
     name: self-test rust-checks planted failures
     runs-on: ubuntu-latest
@@ -1892,6 +1903,14 @@ jobs:
           working-directory: ${{ env.FIXTURE }}
           doc-tests: 'false'
           cache: 'false'
+      # A feature list run.sh refuses, which fails setup at `pins`.
+      - id: badfeatures
+        continue-on-error: true
+        uses: ./rust-checks
+        with:
+          working-directory: ${{ env.FIXTURE }}
+          features: planted;rm
+          cache: 'false'
       # Every check on, and none may run: the verdict names one that did.
       # 0.0.1 is exact, so the version check passes, and missing from
       # install-action's manifest, so the install, the last setup step, fails.
@@ -1929,6 +1948,10 @@ jobs:
           PLANTED_SETUP_STEP: ${{ steps.planted.outputs.setup-step }}
           NODOCTESTS: ${{ steps.nodoctests.outcome }}
           NODOCTESTS_FAILED: ${{ steps.nodoctests.outputs.failed-checks }}
+          BADFEATURES: ${{ steps.badfeatures.outcome }}
+          BADFEATURES_SETUP_OK: ${{ steps.badfeatures.outputs.setup-ok }}
+          BADFEATURES_FAILED: ${{ steps.badfeatures.outputs.failed-checks }}
+          BADFEATURES_SETUP_STEP: ${{ steps.badfeatures.outputs.setup-step }}
           BADTOOL: ${{ steps.badtool.outcome }}
           BADTOOL_SETUP_OK: ${{ steps.badtool.outputs.setup-ok }}
           BADTOOL_FAILED: ${{ steps.badtool.outputs.failed-checks }}
@@ -1946,6 +1969,10 @@ jobs:
           test "$PLANTED_FAILED" = 'fmt doc deny clippy-feature-sets nextest doc-tests'
           test "$NODOCTESTS" = failure
           test "$NODOCTESTS_FAILED" = nextest
+          test "$BADFEATURES" = failure
+          test "$BADFEATURES_SETUP_OK" = false
+          test "$BADFEATURES_FAILED" = setup
+          test "$BADFEATURES_SETUP_STEP" = pins
           test "$BADTOOL" = failure
           test "$BADTOOL_SETUP_OK" = false
           test "$BADTOOL_FAILED" = setup

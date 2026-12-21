@@ -1016,15 +1016,15 @@ a step of its own, in this order:
 | Check                 | Command                                                                                                                                                                              | Runs                              |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------- |
 | `fmt`                 | `cargo fmt --all -- --check`                                                                                                                                                         | with `fmt: 'true'`                |
-| `doc`                 | `cargo doc --workspace --no-deps --locked --keep-going`, `doc-rustdocflags` in `RUSTDOCFLAGS`                                                                                        | with `doc: 'true'`                |
+| `doc`                 | `cargo doc --workspace --no-deps --locked --keep-going <features>`, `doc-rustdocflags` in `RUSTDOCFLAGS`                                                                             | with `doc: 'true'`                |
 | `audit`               | `cargo audit`                                                                                                                                                                        | with `audit: 'true'`              |
 | `deny`                | `cargo deny --all-features check`                                                                                                                                                    | with `deny: 'true'`               |
 | `machete`             | `cargo machete`                                                                                                                                                                      | with `machete: 'true'`            |
 | `clippy`              | `cargo clippy --workspace --all-targets --locked <extra-clippy-args> -- -D warnings`, without `--workspace` when the arguments select packages or already name the workspace (below) | always                            |
 | `clippy-feature-sets` | the same, once per line of `clippy-feature-sets`                                                                                                                                     | when `clippy-feature-sets` is set |
-| `build`               | `cargo build --workspace --locked`                                                                                                                                                   | always                            |
-| `nextest`             | `cargo nextest run --workspace --locked`                                                                                                                                             | always                            |
-| `doc-tests`           | `cargo test --doc --workspace --locked`                                                                                                                                              | unless `doc-tests: 'false'`       |
+| `build`               | `cargo build --workspace --locked <features>`                                                                                                                                        | always                            |
+| `nextest`             | `cargo nextest run --workspace --locked <features> <nextest-args>`                                                                                                                   | always                            |
+| `doc-tests`           | `cargo test --doc --workspace --locked <features>`                                                                                                                                   | unless `doc-tests: 'false'`       |
 
 - **A failing check does not stop the others.** Every check runs once setup has
   succeeded, whatever the checks before it did, so one red run shows every
@@ -1033,9 +1033,9 @@ a step of its own, in this order:
   lists them.
 - **A failed setup is `setup`.** Setup is the steps `resolve` (which toolchain),
   `sync` (bring a toolchain file's channel up to date), `install` (the
-  toolchain, and the cache restore), `pins` (check the tool versions) and
-  `tools` (install them). If one fails, no check runs, the last step fails
-  naming that step
+  toolchain, and the cache restore), `pins` (check the tool versions and the
+  feature and nextest inputs) and `tools` (install them). If one fails, no check
+  runs, the last step fails naming that step
   (`::error::rust-checks: setup failed at its 'install' step, so no check ran`),
   `failed-checks` is `setup`, `setup-step` names the step and `setup-ok` is
   `false`. A cache that cannot be restored is not a setup failure: `rust-cache`
@@ -1083,6 +1083,25 @@ a step of its own, in this order:
   every member: `-p my-cli --features profile` checks `my-cli` alone. So does a
   run whose arguments already name the workspace (`--workspace`, or its alias
   `--all`), as cargo refuses a second `--workspace`.
+- **Features.** `<features>` above is what `features`, `all-features` and
+  `no-default-features` select, the same for the doc, build, nextest and
+  doc-tests checks, and nothing when they are left empty and `false`. `features`
+  is a list of ASCII feature names (`name`, `package/name` or `package?/name`)
+  separated by commas or whitespace, passed as one `--features`; anything else
+  is refused, Unicode feature names included. `all-features` is refused beside
+  either of the others, which it would override. Clippy does not take them: its
+  features come from `extra-clippy-args` and `clippy-feature-sets` alone, so a
+  repo that tests with `all-features: 'true'` lints the same code with
+  `extra-clippy-args: --all-features`. A refused input fails setup at its `pins`
+  step, so no check runs.
+- **nextest arguments.** `nextest-args` is added to `cargo nextest run` alone,
+  such as `--no-fail-fast` to run every test after one fails, split on
+  whitespace with no quoting. Before any `--` (what follows goes to the test
+  binaries), arguments that select packages or the workspace (`-p`, `--package`,
+  `--workspace`, `--all`, `--exclude`, `--manifest-path`) are refused, as every
+  check runs over the workspace in `working-directory`, and so are arguments
+  that select features (`-F`, `--features`, `--all-features`,
+  `--no-default-features`), which are the feature inputs' to set.
 - **`--locked` everywhere**, so the repo must track `Cargo.lock`. nextest fails
   a workspace with no tests, and `cargo test --doc` one with no library target;
   turn `doc-tests` off for a workspace of binaries.
@@ -1124,9 +1143,13 @@ a step of its own, in this order:
 | `deny-version`        | `''`                          | Exact cargo-deny version; empty is the `cargo-deny` action's default.     |
 | `machete`             | `false`                       | Run cargo-machete.                                                        |
 | `machete-version`     | `''`                          | Exact cargo-machete version; empty is the `machete` action's default.     |
+| `features`            | `''`                          | Features for doc, build, nextest and the doc tests, as one `--features`.  |
+| `all-features`        | `false`                       | `--all-features` for doc, build, nextest and the doc tests.               |
+| `no-default-features` | `false`                       | `--no-default-features` for doc, build, nextest and the doc tests.        |
 | `extra-clippy-args`   | `''`                          | Cargo arguments added to every clippy run.                                |
 | `clippy-feature-sets` | `''`                          | One more clippy run per non-blank line, with that line's arguments added. |
 | `doc-tests`           | `true`                        | Run the doc tests.                                                        |
+| `nextest-args`        | `''`                          | Arguments added to `cargo nextest run`, such as `--no-fail-fast`.         |
 | `nextest-version`     | see the action's `action.yml` | Exact cargo-nextest version, `MAJOR.MINOR.PATCH`.                         |
 | `rustflags`           | `''`                          | `RUSTFLAGS`; empty leaves it unset.                                       |
 | `cache`               | `true`                        | Cache cargo with `rust-cache`.                                            |
@@ -1367,15 +1390,17 @@ overridden by an input; `miri` runs on a fixture with undefined behaviour
 (`tests/fixtures/miri/ub`) that must fail with Miri's own message, and on a
 clean one; `ci-verdict` runs on a real `needs` of a succeeded and a skipped job
 and on synthetic ones. `rust-checks` runs every check on a fixture that passes
-them (`tests/fixtures/rust-checks`) on Linux, macOS and Windows, and on the same
+them (`tests/fixtures/rust-checks`) on Linux, macOS and Windows, with
+`all-features` and `nextest-args: --no-fail-fast`, where the docs and nextest's
+JUnit report must show the fixture's feature reached them, and on the same
 fixture with failures planted, where exactly the planted checks must be named,
-with the doc tests off, and with a setup that fails at the tool install and at
-the toolchain, where it must report `setup` and the step, and run no check. The
-check actions run on fixtures that pass and fixtures that fail
-(`tests/fixtures/checks/`: a disallowed licence, a lockfile pinning a crate with
-a RustSec advisory, an unused dependency), and a version that is not exact must
-be refused. The test scripts run locally too (`tests/alpine-apk.sh` and
-`tests/aur-bin.sh` need docker and network;
+with the doc tests off, and with a setup that fails at a refused `features`
+input, at the tool install and at the toolchain, where it must report `setup`
+and the step, and run no check. The check actions run on fixtures that pass and
+fixtures that fail (`tests/fixtures/checks/`: a disallowed licence, a lockfile
+pinning a crate with a RustSec advisory, an unused dependency), and a version
+that is not exact must be refused. The test scripts run locally too
+(`tests/alpine-apk.sh` and `tests/aur-bin.sh` need docker and network;
 `tests/check-fixtures.sh [deny|audit|machete]` needs those tools on `PATH`, and
 network for the advisory database; `tests/miri-fixtures.sh` needs
 `rustup toolchain install nightly --component miri`):

@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Checks rust-checks' scripts and action.yml with no toolchain and no network:
 # the tool list tools.sh hands install-action (and the versions it takes from
-# the check actions), the clippy runs clippy.sh makes, against a `cargo`
-# stand-in, the verdict verdict.sh reaches from step outcomes, that the action
-# gates every check on its setup and reads it in that verdict, and that its
-# setup steps are rust-setup's, line for line but for the lines allowed to
-# differ. The checks themselves run on a fixture in the CI self-tests.
+# the check actions), the clippy runs clippy.sh makes and the commands run.sh
+# runs, with the feature inputs and nextest-args it takes or refuses, against a
+# `cargo` stand-in, the verdict verdict.sh reaches from step outcomes, that the
+# action gates every check on its setup and reads it in that verdict, passes
+# those inputs to run.sh, and that its setup steps are rust-setup's, line for
+# line but for the lines allowed to differ. The checks themselves run on a
+# fixture in the CI self-tests.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -202,6 +204,108 @@ for case in 'extra-clippy-args|-- -W clippy::pedantic|' 'clippy-feature-sets||--
 done
 echo "ok: a '--' in either input is refused before anything runs"
 
+# run.sh with the same stand-in: each check's command, with the feature inputs
+# on all four and nextest-args on nextest alone.
+# run_check <check> [VAR=value...]
+run_check() {
+  local check=$1
+  shift
+  : >"$calls"
+  env CALLS="$calls" PATH="$scratch/bin:$PATH" "$@" bash "$root/rust-checks/run.sh" "$check" </dev/null >"$out" 2>&1
+}
+
+# each_check <label> <feature arguments> <nextest arguments> [VAR=value...]
+each_check() {
+  local label=$1 feat=$2 next=$3 check want
+  shift 3
+  for check in doc build nextest doc-tests; do
+    run_check "$check" "$@" || fail "$label: $check failed"
+    case "$check" in
+      doc) want='args: doc --workspace --no-deps --locked --keep-going' ;;
+      build) want='args: build --workspace --locked' ;;
+      nextest) want='args: nextest run --workspace --locked' ;;
+      doc-tests) want='args: test --doc --workspace --locked' ;;
+    esac
+    want="$want${feat:+ $feat}"
+    [ "$check" != nextest ] || want="$want${next:+ $next}"
+    [ "$(args)" = "$want" ] || fail "$label: $check: wrong call $(args), want $want"
+  done
+}
+
+each_check "no inputs" '' ''
+each_check "false booleans" '' '' INPUT_ALL_FEATURES=false INPUT_NO_DEFAULT_FEATURES=false
+echo "ok: with no feature input, each check's command is unchanged"
+
+each_check "a feature list" '--features a,my-crate/fuzzing,b_c,d-e.f+g,dep?/weak' '' \
+  INPUT_FEATURES=$'a, my-crate/fuzzing\n b_c,,d-e.f+g dep?/weak'
+each_check "all-features" '--all-features' '' INPUT_ALL_FEATURES=true
+each_check "no-default-features" '--no-default-features' '' INPUT_NO_DEFAULT_FEATURES=true
+each_check "no-default-features with features" '--no-default-features --features x' '' \
+  INPUT_NO_DEFAULT_FEATURES=true INPUT_FEATURES=x
+echo "ok: the feature inputs reach every check"
+
+# What follows a `--` goes to the test binaries, so it is not checked.
+each_check "nextest-args" '--all-features' '--no-fail-fast --retries 2 -- -p x' \
+  INPUT_ALL_FEATURES=true INPUT_NEXTEST_ARGS=$'--no-fail-fast\n--retries  2 -- -p x'
+echo "ok: nextest-args reach nextest alone"
+
+run_check --validate INPUT_FEATURES=a INPUT_ALL_FEATURES=false INPUT_NEXTEST_ARGS=--no-fail-fast \
+  || fail "--validate refused valid inputs"
+[ -z "$(args)" ] || fail "--validate ran cargo"
+if run_check build FAIL_ON=build; then
+  fail "a failing build passed"
+fi
+if run_check clippy; then
+  fail "an unknown check was accepted"
+fi
+grep -qF 'usage: run.sh' "$out" || fail "an unknown check: no usage"
+[ -z "$(args)" ] || fail "an unknown check ran cargo"
+echo "ok: --validate runs nothing, a failing check fails, an unknown one is refused"
+
+# refused <label> <message> [VAR=value...]: --validate and every check refuse
+# it, with the message, before cargo runs.
+refused() {
+  local label=$1 message=$2 check
+  shift 2
+  for check in --validate doc build nextest doc-tests; do
+    if run_check "$check" "$@"; then
+      fail "$label was accepted by $check"
+    fi
+    grep -qxF "::error::$message" "$out" || fail "$label: $check: wrong message"
+    [ -z "$(args)" ] || fail "$label: $check: cargo ran before the refusal"
+  done
+}
+
+# One is a command substitution, written literally: it must be refused, not run.
+# shellcheck disable=SC2016
+for bad in 'a;b' '--all-features' 'a/b/c' '$(id)' '/a' 'a/' 'a?' '?/a' 'a??/b' 'a/b?' 'caf'$'\xc3\xa9'; do
+  refused "features '$bad'" \
+    "features must be ASCII feature names (name, package/name or package?/name) separated by commas or whitespace, not '$bad'" \
+    INPUT_FEATURES="ok, $bad"
+done
+refused "all-features 'yes'" "all-features must be 'true' or 'false', not 'yes'" INPUT_ALL_FEATURES=yes
+refused "no-default-features 'True'" "no-default-features must be 'true' or 'false', not 'True'" \
+  INPUT_NO_DEFAULT_FEATURES=True
+refused "all-features with features" 'all-features turns on every feature: leave features empty with it' \
+  INPUT_ALL_FEATURES=true INPUT_FEATURES=a
+refused "all-features with no-default-features" \
+  'all-features turns on every feature: leave no-default-features off with it' \
+  INPUT_ALL_FEATURES=true INPUT_NO_DEFAULT_FEATURES=true
+echo "ok: a feature input that is not a feature list or a boolean, or that all-features overrides, is refused"
+
+for arg in -p -pcore --package --package=core --workspace --all --exclude --exclude=core --manifest-path \
+  --manifest-path=x/Cargo.toml; do
+  refused "nextest-args '$arg'" \
+    "nextest-args must not change which packages run ('$arg'): every check runs over the workspace in working-directory" \
+    INPUT_NEXTEST_ARGS="--no-fail-fast $arg core"
+done
+for arg in -F -Ffuzzing --features --features=fuzzing --all-features --no-default-features; do
+  refused "nextest-args '$arg'" \
+    "nextest-args must not select features ('$arg'): use the features, all-features and no-default-features inputs" \
+    INPUT_NEXTEST_ARGS=$'--no-fail-fast\n'"$arg"
+done
+echo "ok: nextest-args selecting packages or features is refused"
+
 # verdict.sh on synthetic outcomes.
 verdict() {
   : >"$gh_out"
@@ -308,6 +412,35 @@ for id in $checks; do
   grep -qF "          $id=\${{ steps.$id.outcome }}" "$yml" || { echo "FAIL: the verdict does not read $id's outcome"; exit 1; }
 done
 echo "ok: $(echo "$checks" | wc -l) checks, each waiting for setup (and its input) and read by the verdict"
+
+# The feature inputs reach every check run.sh runs, and setup's `pins` step,
+# which refuses them before any check runs; nextest-args reaches nextest and
+# `pins`. Each of those checks is run.sh with its own name.
+# The lines are workflow expressions, not shell ones.
+# shellcheck disable=SC2016
+feature_env=(
+  '        INPUT_FEATURES: ${{ inputs.features }}'
+  '        INPUT_ALL_FEATURES: ${{ inputs.all-features }}'
+  '        INPUT_NO_DEFAULT_FEATURES: ${{ inputs.no-default-features }}'
+)
+# shellcheck disable=SC2016
+nextest_env='        INPUT_NEXTEST_ARGS: ${{ inputs.nextest-args }}'
+for id in pins doc build nextest doc-tests; do
+  body=$(step_of "$id")
+  for line in "${feature_env[@]}"; do
+    grep -qxF -- "$line" <<<"$body" || { echo "FAIL: step $id does not have: $line"; exit 1; }
+  done
+  case "$id" in
+    pins | nextest) grep -qxF -- "$nextest_env" <<<"$body" || { echo "FAIL: step $id does not have: $nextest_env"; exit 1; } ;;
+  esac
+  case "$id" in
+    pins) want=' --validate' ;;
+    *) want=" $id" ;;
+  esac
+  grep -qE "bash \"\\\$\{\{ github.action_path \}\}/run.sh\"$want\$" <<<"$body" \
+    || { echo "FAIL: step $id does not run run.sh$want"; exit 1; }
+done
+echo "ok: the feature inputs and nextest-args reach run.sh in setup and in the checks"
 
 # Every `run:` names its shell, which a composite step must.
 runs=$(grep -cE '^      run: ' "$yml")

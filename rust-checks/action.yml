@@ -26,9 +26,9 @@ inputs:
     default: 'false'
   doc:
     description: >-
-      Run `cargo doc --workspace --no-deps --locked --keep-going`, with
-      `doc-rustdocflags` added to the job's `RUSTDOCFLAGS`. `--keep-going`
-      reports every crate's warnings in one run.
+      Run `cargo doc --workspace --no-deps --locked --keep-going` with the
+      feature inputs, and with `doc-rustdocflags` added to the job's
+      `RUSTDOCFLAGS`. `--keep-going` reports every crate's warnings in one run.
     required: false
     default: 'false'
   doc-rustdocflags:
@@ -67,6 +67,27 @@ inputs:
       action's own default.
     required: false
     default: ''
+  features:
+    description: >-
+      Features for the doc, build, nextest and doc-tests checks, separated by
+      commas or whitespace, passed as one `--features`. Clippy does not take
+      it: pass clippy's own in `extra-clippy-args`. Anything but ASCII feature
+      names (`name`, `package/name` or `package?/name`) is refused.
+    required: false
+    default: ''
+  all-features:
+    description: >-
+      `true` passes `--all-features` to the doc, build, nextest and doc-tests
+      checks (not clippy, as with `features`). Refused beside `features` or
+      `no-default-features`.
+    required: false
+    default: 'false'
+  no-default-features:
+    description: >-
+      `true` passes `--no-default-features` to the doc, build, nextest and
+      doc-tests checks (not clippy, as with `features`).
+    required: false
+    default: 'false'
   extra-clippy-args:
     description: >-
       Cargo arguments added to every clippy run, before `-- -D warnings`, such
@@ -86,10 +107,21 @@ inputs:
     default: ''
   doc-tests:
     description: >-
-      Run `cargo test --doc --workspace --locked`. Turn it off for a workspace
-      with no library target, where cargo refuses it.
+      Run `cargo test --doc --workspace --locked`, with the feature inputs.
+      Turn it off for a workspace with no library target, where cargo refuses
+      it.
     required: false
     default: 'true'
+  nextest-args:
+    description: >-
+      Arguments added to `cargo nextest run`, such as `--no-fail-fast`. Split
+      on whitespace, with no quoting. Before any `--`, arguments that select
+      packages or the workspace (`-p`, `--package`, `--workspace`, `--all`,
+      `--exclude`, `--manifest-path`) or features (`-F`, `--features`,
+      `--all-features`, `--no-default-features`) are refused: every check runs
+      over the workspace, and the feature inputs select features.
+    required: false
+    default: ''
   nextest-version:
     description: >-
       Exact cargo-nextest version to install, MAJOR.MINOR.PATCH, by
@@ -191,7 +223,13 @@ runs:
         INPUT_DENY_VERSION: ${{ inputs.deny-version }}
         INPUT_MACHETE: ${{ inputs.machete }}
         INPUT_MACHETE_VERSION: ${{ inputs.machete-version }}
-      run: bash "${{ github.action_path }}/tools.sh"
+        INPUT_FEATURES: ${{ inputs.features }}
+        INPUT_ALL_FEATURES: ${{ inputs.all-features }}
+        INPUT_NO_DEFAULT_FEATURES: ${{ inputs.no-default-features }}
+        INPUT_NEXTEST_ARGS: ${{ inputs.nextest-args }}
+      run: |
+        bash "${{ github.action_path }}/run.sh" --validate
+        bash "${{ github.action_path }}/tools.sh"
     # `fallback: none`, as in the check actions: a version missing from
     # install-action's manifest fails rather than coming from cargo-binstall
     # with no checksum to check. At least the version cargo-audit/action.yml
@@ -218,12 +256,15 @@ runs:
       working-directory: ${{ inputs.working-directory }}
       env:
         INPUT_DOC_RUSTDOCFLAGS: ${{ inputs.doc-rustdocflags }}
+        INPUT_FEATURES: ${{ inputs.features }}
+        INPUT_ALL_FEATURES: ${{ inputs.all-features }}
+        INPUT_NO_DEFAULT_FEATURES: ${{ inputs.no-default-features }}
       run: |
         flags=${RUSTDOCFLAGS:-}
         if [ -n "$INPUT_DOC_RUSTDOCFLAGS" ]; then
           flags="${flags:+$flags }$INPUT_DOC_RUSTDOCFLAGS"
         fi
-        RUSTDOCFLAGS=$flags cargo doc --workspace --no-deps --locked --keep-going
+        RUSTDOCFLAGS=$flags bash "${{ github.action_path }}/run.sh" doc
     - id: audit
       if: ${{ !cancelled() && steps.tools.outcome == 'success' && inputs.audit == 'true' }}
       continue-on-error: true
@@ -264,19 +305,32 @@ runs:
       continue-on-error: true
       shell: bash
       working-directory: ${{ inputs.working-directory }}
-      run: cargo build --workspace --locked
+      env:
+        INPUT_FEATURES: ${{ inputs.features }}
+        INPUT_ALL_FEATURES: ${{ inputs.all-features }}
+        INPUT_NO_DEFAULT_FEATURES: ${{ inputs.no-default-features }}
+      run: bash "${{ github.action_path }}/run.sh" build
     - id: nextest
       if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
       continue-on-error: true
       shell: bash
       working-directory: ${{ inputs.working-directory }}
-      run: cargo nextest run --workspace --locked
+      env:
+        INPUT_FEATURES: ${{ inputs.features }}
+        INPUT_ALL_FEATURES: ${{ inputs.all-features }}
+        INPUT_NO_DEFAULT_FEATURES: ${{ inputs.no-default-features }}
+        INPUT_NEXTEST_ARGS: ${{ inputs.nextest-args }}
+      run: bash "${{ github.action_path }}/run.sh" nextest
     - id: doc-tests
       if: ${{ !cancelled() && steps.tools.outcome == 'success' && inputs.doc-tests == 'true' }}
       continue-on-error: true
       shell: bash
       working-directory: ${{ inputs.working-directory }}
-      run: cargo test --doc --workspace --locked
+      env:
+        INPUT_FEATURES: ${{ inputs.features }}
+        INPUT_ALL_FEATURES: ${{ inputs.all-features }}
+        INPUT_NO_DEFAULT_FEATURES: ${{ inputs.no-default-features }}
+      run: bash "${{ github.action_path }}/run.sh" doc-tests
 
     # Fails when setup failed, naming the setup step, or any check did. A
     # check that is off is `skipped` and passes.

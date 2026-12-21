@@ -1,7 +1,10 @@
 //! A crate every check of `rust-checks` passes on, with failures that are
 //! planted on request: `--features planted` gives clippy something to warn
 //! about, and `RUST_CHECKS_PLANTED` set in the environment fails a unit test
-//! and a doc test.
+//! and a doc test. The passing self-test turns `planted` on with
+//! `all-features`, which clippy does not take, so the doc and nextest checks
+//! show they built it: the function in the docs, its test in nextest's JUnit
+//! report.
 
 /// Adds one.
 ///
@@ -27,6 +30,14 @@ mod tests {
     #[test]
     fn adds_one() {
         assert_eq!(super::add_one(1), 2);
+    }
+
+    // Runs only with the feature, which the passing self-test turns on with
+    // `all-features` and finds in nextest's JUnit report.
+    #[cfg(feature = "planted")]
+    #[test]
+    fn planted_feature() {
+        assert_eq!(super::planted(), 1);
     }
 
     #[test]
