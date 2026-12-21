@@ -18,13 +18,14 @@ and this project adheres to
   their input is `true` (at `audit-version`, `deny-version` and
   `machete-version`, or their own action's default when empty), clippy (plus one
   run per line of `clippy-feature-sets`, with `extra-clippy-args` added to every
-  run, and without `--workspace` for a run that selects packages with `-p`),
-  `cargo build`, `cargo nextest run` and the doc tests, all with `--locked`. A
-  failing check does not stop the ones after it; the last step fails naming
-  every failed check, also given as the `failed-checks` output, which is `setup`
-  when setup failed; the `setup-step` output names the setup step that failed.
-  `setup-ok` says whether setup succeeded, for a caller's own later steps to
-  gate on with `!cancelled()`.
+  run, and without `--workspace` for a run that selects packages with `-p` or
+  already passes `--workspace` or its alias `--all`), `cargo build`,
+  `cargo nextest run` and the doc tests, all with `--locked`. A failing check
+  does not stop the ones after it; the last step fails naming every failed
+  check, also given as the `failed-checks` output, which is `setup` when setup
+  failed and no check ran; the `setup-step` output names the setup step that
+  failed. `setup-ok` says whether setup succeeded, for a caller's own later
+  steps to gate on with `!cancelled()`.
 
 ## [0.7.0] - 2026-12-22
 

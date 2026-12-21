@@ -166,6 +166,16 @@ clippy --feature-sets '-p core' '--features a' || fail "packages in the extra ar
 [ "$(args)" = "$pkgbase -p core --features a -- -D warnings" ] || fail "packages in the extra args, with a set: wrong call"
 echo "ok: selecting packages drops --workspace, and only then"
 
+# A run whose arguments already name the workspace (`--workspace`, or its alias
+# `--all`) is not given a second one, which cargo refuses.
+clippy '' '--workspace --all-features' '' || fail "--workspace in the extra args failed"
+[ "$(args)" = "$pkgbase --workspace --all-features -- -D warnings" ] || fail "--workspace in the extra args: wrong call"
+clippy --feature-sets '' $'--workspace --features a\n--all\n--features b' || fail "--workspace in a feature set failed"
+[ "$(args)" = "$(printf '%s\n' "$pkgbase --workspace --features a -- -D warnings" \
+  "$pkgbase --all -- -D warnings" "$base --features b -- -D warnings")" ] \
+  || fail "--workspace in a feature set: wrong calls"
+echo "ok: a --workspace already given is not added again"
+
 if clippy --feature-sets '' "$sets" 'features b'; then
   fail "a failing feature set passed"
 fi

@@ -896,18 +896,18 @@ job per OS instead of a job per check. It sets up the toolchain as
 [`rust-setup`](#rust-setup) does, installs cargo-nextest, and runs each check as
 a step of its own, in this order:
 
-| Check                 | Command                                                                                       | Runs                              |
-| --------------------- | --------------------------------------------------------------------------------------------- | --------------------------------- |
-| `fmt`                 | `cargo fmt --all -- --check`                                                                  | with `fmt: 'true'`                |
-| `doc`                 | `cargo doc --workspace --no-deps --locked --keep-going`, `doc-rustdocflags` in `RUSTDOCFLAGS` | with `doc: 'true'`                |
-| `audit`               | `cargo audit`                                                                                 | with `audit: 'true'`              |
-| `deny`                | `cargo deny --all-features check`                                                             | with `deny: 'true'`               |
-| `machete`             | `cargo machete`                                                                               | with `machete: 'true'`            |
-| `clippy`              | `cargo clippy --workspace --all-targets --locked -- -D warnings`                              | always                            |
-| `clippy-feature-sets` | the same, once per line of `clippy-feature-sets`                                              | when `clippy-feature-sets` is set |
-| `build`               | `cargo build --workspace --locked`                                                            | always                            |
-| `nextest`             | `cargo nextest run --workspace --locked`                                                      | always                            |
-| `doc-tests`           | `cargo test --doc --workspace --locked`                                                       | unless `doc-tests: 'false'`       |
+| Check                 | Command                                                                                                                                                                              | Runs                              |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------- |
+| `fmt`                 | `cargo fmt --all -- --check`                                                                                                                                                         | with `fmt: 'true'`                |
+| `doc`                 | `cargo doc --workspace --no-deps --locked --keep-going`, `doc-rustdocflags` in `RUSTDOCFLAGS`                                                                                        | with `doc: 'true'`                |
+| `audit`               | `cargo audit`                                                                                                                                                                        | with `audit: 'true'`              |
+| `deny`                | `cargo deny --all-features check`                                                                                                                                                    | with `deny: 'true'`               |
+| `machete`             | `cargo machete`                                                                                                                                                                      | with `machete: 'true'`            |
+| `clippy`              | `cargo clippy --workspace --all-targets --locked <extra-clippy-args> -- -D warnings`, without `--workspace` when the arguments select packages or already name the workspace (below) | always                            |
+| `clippy-feature-sets` | the same, once per line of `clippy-feature-sets`                                                                                                                                     | when `clippy-feature-sets` is set |
+| `build`               | `cargo build --workspace --locked`                                                                                                                                                   | always                            |
+| `nextest`             | `cargo nextest run --workspace --locked`                                                                                                                                             | always                            |
+| `doc-tests`           | `cargo test --doc --workspace --locked`                                                                                                                                              | unless `doc-tests: 'false'`       |
 
 - **A failing check does not stop the others.** Every check runs once setup has
   succeeded, whatever the checks before it did, so one red run shows every
@@ -963,7 +963,9 @@ a step of its own, in this order:
   workspace's `[lints]` table. All the feature-set runs are one step; every line
   runs, and each failing one is named. A run whose arguments select packages
   (`-p`, `--package`) leaves out `--workspace`, which would otherwise check
-  every member: `-p my-cli --features profile` checks `my-cli` alone.
+  every member: `-p my-cli --features profile` checks `my-cli` alone. So does a
+  run whose arguments already name the workspace (`--workspace`, or its alias
+  `--all`), as cargo refuses a second `--workspace`.
 - **`--locked` everywhere**, so the repo must track `Cargo.lock`. nextest fails
   a workspace with no tests, and `cargo test --doc` one with no library target;
   turn `doc-tests` off for a workspace of binaries.
@@ -1014,11 +1016,11 @@ a step of its own, in this order:
 
 ### Outputs
 
-| Output          | Meaning                                                                                                                                                                         |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `setup-ok`      | `true` when every setup step succeeded, else `false`; empty when the action's step was skipped.                                                                                 |
-| `failed-checks` | The checks that failed, space-separated, in the order they ran; `setup` when setup failed; empty when every check passed.                                                       |
-| `setup-step`    | The setup step that failed (`resolve`, `sync`, `install`, `pins` or `tools`), or `unknown` when setup did not succeed but no step is marked failed; empty when setup succeeded. |
+| Output          | Meaning                                                                                                                                                                                                                          |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `setup-ok`      | `true` when every setup step succeeded, else `false`; empty when the action's step was skipped.                                                                                                                                  |
+| `failed-checks` | The checks that failed, space-separated, in the order they ran; `setup` when setup failed and no check ran; empty when every check passed.                                                                                       |
+| `setup-step`    | The setup step that failed (`resolve`, `sync`, `install`, `pins` or `tools`), or `unknown` when the last setup step was skipped with none failed before it, or no setup outcome reached the verdict; empty when setup succeeded. |
 
 ```yaml
 checks:

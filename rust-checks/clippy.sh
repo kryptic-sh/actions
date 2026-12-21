@@ -11,10 +11,12 @@
 #
 # Each run is `cargo clippy --workspace --all-targets --locked <extra> <line>
 # -- -D warnings`, without `--workspace` when the extra arguments or the line
-# select packages (`-p`, `--package`): cargo would otherwise check every
-# member and ignore the selection. Arguments are split on whitespace, with no
-# quoting. A `--` in either input is refused before anything runs: what
-# followed it would be lint flags beside the `-D warnings` this script passes.
+# select packages (`-p`, `--package`), as cargo would otherwise check every
+# member and ignore the selection, or already name the workspace
+# (`--workspace`, its alias `--all`), as cargo refuses a second `--workspace`.
+# Arguments are split on whitespace, with no quoting. A `--` in either input is
+# refused before anything runs: what followed it would be lint flags beside the
+# `-D warnings` this script passes.
 set -euo pipefail
 
 feature_sets=
@@ -42,12 +44,13 @@ refuse_separator() {
   done
 }
 
-# selects_packages <argument...>: whether any argument picks packages.
-selects_packages() {
+# sets_scope <argument...>: whether any argument picks packages or already
+# names the workspace, so `--workspace` must not be added.
+sets_scope() {
   local arg
   for arg in "$@"; do
     case "$arg" in
-      -p* | --package | --package=*) return 0 ;;
+      -p* | --package | --package=* | --workspace | --all) return 0 ;;
     esac
   done
   return 1
@@ -59,7 +62,7 @@ refuse_separator extra-clippy-args ${extra[@]+"${extra[@]}"}
 # run <argument...>: one clippy run with the extra arguments and these.
 run() {
   local args=(--workspace)
-  if selects_packages ${extra[@]+"${extra[@]}"} "$@"; then
+  if sets_scope ${extra[@]+"${extra[@]}"} "$@"; then
     args=()
   fi
   args+=(--all-targets --locked ${extra[@]+"${extra[@]}"} "$@" -- -D warnings)
