@@ -124,6 +124,18 @@ jobs:
           persist-credentials: false
       - run: tests/scoop-bucket.sh
 
+  # The packaging actions' Cargo metadata reader against the fixture crates:
+  # every value, the precedence of inputs, and each refusal.
+  test-crate-metadata-script:
+    name: test crate-metadata script
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: tests/crate-metadata.sh
+
   # The helpers cargo-deny, cargo-audit and machete share, and the version
   # each action pins. The tools themselves run in the self-tests below.
   test-check-actions-script:
@@ -304,6 +316,11 @@ jobs:
       matrix:
         label: [default, old]
         mode: [generated, template]
+        # No metadata input at all: everything from the workspace fixture
+        # crate's Cargo.toml.
+        include:
+          - label: default
+            mode: cargo
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -326,6 +343,7 @@ jobs:
         if: matrix.mode == 'generated'
         uses: ./alpine-apk
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v1.0.0
           description: The alpine-apk action's fixture
@@ -343,6 +361,7 @@ jobs:
         if: matrix.mode == 'template'
         uses: ./alpine-apk
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v1.0.0
           template: tests/fixtures/alpine-apk/template/APKBUILD.in
@@ -351,14 +370,26 @@ jobs:
             steps.default.outputs.image }}
           dry-run: 'true'
           tarball: ${{ runner.temp }}/fixtool.tar.gz
+      - id: cargo
+        if: matrix.mode == 'cargo'
+        uses: ./alpine-apk
+        with:
+          working-directory: tests/fixtures/crate-metadata/workspace
+          name: fixtool
+          tag: v1.0.0
+          dry-run: 'true'
+          tarball: ${{ runner.temp }}/fixtool.tar.gz
       - name: Install the package in Alpine
         env:
-          APK: ${{ steps.generated.outputs.apk || steps.template.outputs.apk }}
+          APK:
+            ${{ steps.generated.outputs.apk || steps.template.outputs.apk ||
+            steps.cargo.outputs.apk }}
           SHA256:
             ${{ steps.generated.outputs.sha256 || steps.template.outputs.sha256
-            }}
+            || steps.cargo.outputs.sha256 }}
           IMAGE:
-            ${{ steps.generated.outputs.image || steps.template.outputs.image }}
+            ${{ steps.generated.outputs.image || steps.template.outputs.image ||
+            steps.cargo.outputs.image }}
           MODE: ${{ matrix.mode }}
         run: |
           echo "$SHA256  $APK" | sha256sum -c -
@@ -380,6 +411,7 @@ jobs:
         continue-on-error: true
         uses: ./alpine-apk
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v1.0.0
           description: fixture
@@ -390,6 +422,7 @@ jobs:
         continue-on-error: true
         uses: ./alpine-apk
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v1.0.0
           template: tests/fixtures/alpine-apk/template-bad/APKBUILD.in
@@ -399,6 +432,7 @@ jobs:
         continue-on-error: true
         uses: ./alpine-apk
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: '1.0.0'
           description: fixture
@@ -415,9 +449,10 @@ jobs:
           test "$NOTAG" = failure
 
   # The action as a caller runs it, in dry-run mode: a generated and a template
-  # PKGBUILD, and a generated one for an x86_64-only release, written to .SRCINFO
-  # by makepkg in the Arch container, against the fixture release's .sha256
-  # files served locally.
+  # PKGBUILD, a generated one for an x86_64-only release and one generated with
+  # no metadata input at all (from the workspace fixture crate's Cargo.toml),
+  # written to .SRCINFO by makepkg in the Arch container, against the fixture
+  # release's .sha256 files served locally.
   selftest-aur-bin:
     name: self-test aur-bin (${{ matrix.mode }})
     runs-on: ubuntu-latest
@@ -425,7 +460,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [generated, template, x86_64]
+        mode: [generated, template, x86_64, cargo]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -445,6 +480,7 @@ jobs:
         if: matrix.mode == 'generated'
         uses: ./aur-bin
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v1.0.0
           description: The aur-bin action's fixture
@@ -463,6 +499,7 @@ jobs:
         if: matrix.mode == 'x86_64'
         uses: ./aur-bin
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v5.0.0
           description: The aur-bin action's fixture
@@ -473,12 +510,19 @@ jobs:
         if: matrix.mode == 'template'
         uses: ./aur-bin
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v1.0.0
           template: tests/fixtures/aur-bin/template/PKGBUILD-bin.in
-          files:
-            tests/fixtures/aur-bin/template/LICENSE
-            tests/fixtures/aur-bin/template/fixtool-bin.install
+          files: tests/fixtures/aur-bin/template/fixtool-bin.install
+          dry-run: 'true'
+      - id: cargo
+        if: matrix.mode == 'cargo'
+        uses: ./aur-bin
+        with:
+          working-directory: tests/fixtures/crate-metadata/workspace
+          name: fixtool
+          tag: v1.0.0
           dry-run: 'true'
       - name: Check what was rendered
         env:
@@ -486,16 +530,18 @@ jobs:
           WANT_VERSION: ${{ matrix.mode == 'x86_64' && '5.0.0' || '1.0.0' }}
           DIRECTORY:
             ${{ steps.generated.outputs.directory ||
-            steps.template.outputs.directory || steps.x86.outputs.directory }}
+            steps.template.outputs.directory || steps.x86.outputs.directory ||
+            steps.cargo.outputs.directory }}
           PKGNAME:
             ${{ steps.generated.outputs.pkgname ||
-            steps.template.outputs.pkgname || steps.x86.outputs.pkgname }}
+            steps.template.outputs.pkgname || steps.x86.outputs.pkgname ||
+            steps.cargo.outputs.pkgname }}
           PKGVER:
             ${{ steps.generated.outputs.pkgver || steps.template.outputs.pkgver
-            || steps.x86.outputs.pkgver }}
+            || steps.x86.outputs.pkgver || steps.cargo.outputs.pkgver }}
           PUSHED:
             ${{ steps.generated.outputs.pushed || steps.template.outputs.pushed
-            || steps.x86.outputs.pushed }}
+            || steps.x86.outputs.pushed || steps.cargo.outputs.pushed }}
         run: |
           test "$PKGNAME" = fixtool-bin
           test "$PKGVER" = "$WANT_VERSION"
@@ -527,6 +573,7 @@ jobs:
         continue-on-error: true
         uses: ./aur-bin
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: '1.0.0'
           description: fixture
@@ -536,6 +583,7 @@ jobs:
         continue-on-error: true
         uses: ./aur-bin
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v5.0.0
           description: fixture
@@ -545,6 +593,7 @@ jobs:
         continue-on-error: true
         uses: ./aur-bin
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v2.0.0
           description: fixture
@@ -554,6 +603,7 @@ jobs:
         continue-on-error: true
         uses: ./aur-bin
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v1.0.0
           template: tests/fixtures/aur-bin/template-bad/PKGBUILD-bin.in
@@ -562,6 +612,7 @@ jobs:
         continue-on-error: true
         uses: ./aur-bin
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v1.0.0
           template: tests/fixtures/aur-bin/template-stale/PKGBUILD-bin.in
@@ -572,6 +623,7 @@ jobs:
         continue-on-error: true
         uses: ./aur-bin
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v1.0.0
           description: fixture
@@ -584,6 +636,7 @@ jobs:
         continue-on-error: true
         uses: ./aur-bin
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v1.0.0
           description: fixture
@@ -593,12 +646,11 @@ jobs:
         continue-on-error: true
         uses: ./aur-bin
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v1.0.0
           template: tests/fixtures/aur-bin/template/PKGBUILD-bin.in
-          files:
-            tests/fixtures/aur-bin/template/LICENSE
-            tests/fixtures/aur-bin/template/fixtool-bin.install
+          files: tests/fixtures/aur-bin/template/fixtool-bin.install
           dry-run: 'true'
       - name: Check each was refused
         env:
@@ -626,8 +678,9 @@ jobs:
   # runner has: a generated and a template formula for both macOS targets, a
   # generated and a template one for Apple Silicon alone (the default targets),
   # a generated and a template one for all four targets and a generated one for
-  # Linux, each checked by `brew style`, against the fixture release's .sha256
-  # files served locally.
+  # Linux, and one generated with no metadata input at all (from the workspace
+  # fixture crate's Cargo.toml) for the default targets, each checked by
+  # `brew style`, against the fixture release's .sha256 files served locally.
   selftest-brew-tap:
     name: self-test brew-tap (${{ matrix.mode }})
     runs-on: ubuntu-latest
@@ -644,6 +697,7 @@ jobs:
             all-targets,
             template-all,
             linux,
+            cargo,
           ]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -664,6 +718,7 @@ jobs:
         if: matrix.mode == 'generated'
         uses: ./brew-tap
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v1.0.0
           description: Fixture tool for the brew-tap action
@@ -677,6 +732,7 @@ jobs:
         if: matrix.mode == 'template'
         uses: ./brew-tap
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v1.0.0
           template: tests/fixtures/brew-tap/template/fixtool.rb.in
@@ -687,6 +743,7 @@ jobs:
         if: matrix.mode == 'arm'
         uses: ./brew-tap
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v1.0.0
           description: Fixture tool for the brew-tap action
@@ -699,6 +756,7 @@ jobs:
         if: matrix.mode == 'template-arm'
         uses: ./brew-tap
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v1.0.0
           template: tests/fixtures/brew-tap/template-arm/fixtool.rb.in
@@ -707,6 +765,7 @@ jobs:
         if: matrix.mode == 'all-targets'
         uses: ./brew-tap
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v1.0.0
           description: Fixture tool for the brew-tap action
@@ -720,6 +779,7 @@ jobs:
         if: matrix.mode == 'template-all'
         uses: ./brew-tap
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v1.0.0
           template: tests/fixtures/brew-tap/template-all/fixtool.rb.in
@@ -731,12 +791,21 @@ jobs:
         if: matrix.mode == 'linux'
         uses: ./brew-tap
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v1.0.0
           description: Fixture tool for the brew-tap action
           license: MIT
           binaries: fixtool fixtool-extra
           targets: aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu
+          dry-run: 'true'
+      - id: cargo
+        if: matrix.mode == 'cargo'
+        uses: ./brew-tap
+        with:
+          working-directory: tests/fixtures/crate-metadata/workspace
+          name: fixtool
+          tag: v1.0.0
           dry-run: 'true'
       - name: Check what was rendered
         env:
@@ -748,22 +817,23 @@ jobs:
             steps.template.outputs.directory || steps.arm.outputs.directory ||
             steps.templatearm.outputs.directory || steps.all.outputs.directory
             || steps.templateall.outputs.directory ||
-            steps.linux.outputs.directory }}
+            steps.linux.outputs.directory || steps.cargo.outputs.directory }}
           NAME:
             ${{ steps.generated.outputs.name || steps.template.outputs.name ||
             steps.arm.outputs.name || steps.templatearm.outputs.name ||
             steps.all.outputs.name || steps.templateall.outputs.name ||
-            steps.linux.outputs.name }}
+            steps.linux.outputs.name || steps.cargo.outputs.name }}
           VERSION:
             ${{ steps.generated.outputs.version ||
             steps.template.outputs.version || steps.arm.outputs.version ||
             steps.templatearm.outputs.version || steps.all.outputs.version ||
-            steps.templateall.outputs.version || steps.linux.outputs.version }}
+            steps.templateall.outputs.version || steps.linux.outputs.version ||
+            steps.cargo.outputs.version }}
           PUSHED:
             ${{ steps.generated.outputs.pushed || steps.template.outputs.pushed
             || steps.arm.outputs.pushed || steps.templatearm.outputs.pushed ||
             steps.all.outputs.pushed || steps.templateall.outputs.pushed ||
-            steps.linux.outputs.pushed }}
+            steps.linux.outputs.pushed || steps.cargo.outputs.pushed }}
         run: |
           test "$NAME" = fixtool
           test "$VERSION" = 1.0.0
@@ -795,6 +865,7 @@ jobs:
         continue-on-error: true
         uses: ./brew-tap
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: '1.0.0'
           description: fixture
@@ -804,6 +875,7 @@ jobs:
         continue-on-error: true
         uses: ./brew-tap
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v9.9.9
           description: Fixture tool for the brew-tap action
@@ -813,6 +885,7 @@ jobs:
         continue-on-error: true
         uses: ./brew-tap
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v2.0.0
           description: Fixture tool for the brew-tap action
@@ -822,6 +895,7 @@ jobs:
         continue-on-error: true
         uses: ./brew-tap
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v1.0.0
           template: tests/fixtures/brew-tap/template-bad/fixtool.rb.in
@@ -831,6 +905,7 @@ jobs:
         continue-on-error: true
         uses: ./brew-tap
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v1.0.0
           template: tests/fixtures/brew-tap/template-stale/fixtool.rb.in
@@ -840,6 +915,7 @@ jobs:
         continue-on-error: true
         uses: ./brew-tap
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v1.0.0
           template: tests/fixtures/brew-tap/template-wrongurl/fixtool.rb.in
@@ -850,6 +926,7 @@ jobs:
         continue-on-error: true
         uses: ./brew-tap
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v1.0.0
           template: tests/fixtures/brew-tap/template-swapped/fixtool.rb.in
@@ -861,6 +938,7 @@ jobs:
         continue-on-error: true
         uses: ./brew-tap
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v1.0.0
           template: tests/fixtures/brew-tap/template-style/fixtool.rb.in
@@ -872,6 +950,7 @@ jobs:
         continue-on-error: true
         uses: ./brew-tap
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v1.0.0
           description: Fixture tool for the brew-tap action
@@ -883,6 +962,7 @@ jobs:
         continue-on-error: true
         uses: ./brew-tap
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v1.0.0
           description: Fixture tool for the brew-tap action
@@ -896,6 +976,7 @@ jobs:
         continue-on-error: true
         uses: ./brew-tap
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v1.0.0
           description: Fixture tool for the brew-tap action
@@ -905,6 +986,7 @@ jobs:
         continue-on-error: true
         uses: ./brew-tap
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v1.0.0
           template: tests/fixtures/brew-tap/template/fixtool.rb.in
@@ -944,8 +1026,9 @@ jobs:
 
   # The action as a caller runs it, in dry-run mode: a generated and a template
   # manifest for x86_64, a generated and a template one for both
-  # architectures and a generated one for aarch64 alone, against the fixture
-  # release's .sha256 files served locally.
+  # architectures, a generated one for aarch64 alone and one generated with no
+  # metadata input at all (from the workspace fixture crate's Cargo.toml),
+  # against the fixture release's .sha256 files served locally.
   selftest-scoop-bucket:
     name: self-test scoop-bucket (${{ matrix.mode }})
     runs-on: ubuntu-latest
@@ -953,7 +1036,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [generated, template, all-targets, template-all, arm64]
+        mode: [generated, template, all-targets, template-all, arm64, cargo]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -973,6 +1056,7 @@ jobs:
         if: matrix.mode == 'generated'
         uses: ./scoop-bucket
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v1.0.0
           description: Fixture tool for the scoop-bucket action
@@ -990,6 +1074,7 @@ jobs:
         if: matrix.mode == 'template'
         uses: ./scoop-bucket
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v1.0.0
           template: tests/fixtures/scoop-bucket/template/fixtool.json.in
@@ -998,6 +1083,7 @@ jobs:
         if: matrix.mode == 'all-targets'
         uses: ./scoop-bucket
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v1.0.0
           description: Fixture tool for the scoop-bucket action
@@ -1013,6 +1099,7 @@ jobs:
         if: matrix.mode == 'template-all'
         uses: ./scoop-bucket
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v1.0.0
           template: tests/fixtures/scoop-bucket/template-all/fixtool.json.in
@@ -1022,6 +1109,7 @@ jobs:
         if: matrix.mode == 'arm64'
         uses: ./scoop-bucket
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v1.0.0
           description: Fixture tool for the scoop-bucket action
@@ -1033,6 +1121,14 @@ jobs:
             | Out-String | Invoke-Expression' to your $PROFILE.
           targets: aarch64-pc-windows-msvc
           dry-run: 'true'
+      - id: cargo
+        if: matrix.mode == 'cargo'
+        uses: ./scoop-bucket
+        with:
+          working-directory: tests/fixtures/crate-metadata/workspace
+          name: fixtool
+          tag: v1.0.0
+          dry-run: 'true'
       - name: Check what was rendered
         env:
           # The template for both architectures is verified as its own mode.
@@ -1041,24 +1137,25 @@ jobs:
             ${{ steps.generated.outputs.directory ||
             steps.template.outputs.directory || steps.all.outputs.directory ||
             steps.templateall.outputs.directory || steps.arm64.outputs.directory
-            }}
+            || steps.cargo.outputs.directory }}
           NAME:
             ${{ steps.generated.outputs.name || steps.template.outputs.name ||
             steps.all.outputs.name || steps.templateall.outputs.name ||
-            steps.arm64.outputs.name }}
+            steps.arm64.outputs.name || steps.cargo.outputs.name }}
           VERSION:
             ${{ steps.generated.outputs.version ||
             steps.template.outputs.version || steps.all.outputs.version ||
-            steps.templateall.outputs.version || steps.arm64.outputs.version }}
+            steps.templateall.outputs.version || steps.arm64.outputs.version ||
+            steps.cargo.outputs.version }}
           MANIFEST:
             ${{ steps.generated.outputs.manifest ||
             steps.template.outputs.manifest || steps.all.outputs.manifest ||
             steps.templateall.outputs.manifest || steps.arm64.outputs.manifest
-            }}
+            || steps.cargo.outputs.manifest }}
           PUSHED:
             ${{ steps.generated.outputs.pushed || steps.template.outputs.pushed
             || steps.all.outputs.pushed || steps.templateall.outputs.pushed ||
-            steps.arm64.outputs.pushed }}
+            steps.arm64.outputs.pushed || steps.cargo.outputs.pushed }}
         run: |
           test "$NAME" = fixtool
           test "$VERSION" = 1.0.0
@@ -1091,6 +1188,7 @@ jobs:
         continue-on-error: true
         uses: ./scoop-bucket
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: '1.0.0'
           description: fixture
@@ -1100,6 +1198,7 @@ jobs:
         continue-on-error: true
         uses: ./scoop-bucket
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v9.9.9
           description: Fixture tool for the scoop-bucket action
@@ -1109,6 +1208,7 @@ jobs:
         continue-on-error: true
         uses: ./scoop-bucket
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v2.0.0
           description: Fixture tool for the scoop-bucket action
@@ -1118,6 +1218,7 @@ jobs:
         continue-on-error: true
         uses: ./scoop-bucket
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v1.0.0
           template: tests/fixtures/scoop-bucket/template-bad/fixtool.json.in
@@ -1126,6 +1227,7 @@ jobs:
         continue-on-error: true
         uses: ./scoop-bucket
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v1.0.0
           template: tests/fixtures/scoop-bucket/template-stale/fixtool.json.in
@@ -1134,6 +1236,7 @@ jobs:
         continue-on-error: true
         uses: ./scoop-bucket
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v1.0.0
           template: tests/fixtures/scoop-bucket/template-wrongurl/fixtool.json.in
@@ -1143,6 +1246,7 @@ jobs:
         continue-on-error: true
         uses: ./scoop-bucket
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v1.0.0
           template: tests/fixtures/scoop-bucket/template-swapped/fixtool.json.in
@@ -1152,6 +1256,7 @@ jobs:
         continue-on-error: true
         uses: ./scoop-bucket
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v1.0.0
           template: tests/fixtures/scoop-bucket/template-nosum/fixtool.json.in
@@ -1162,6 +1267,7 @@ jobs:
         continue-on-error: true
         uses: ./scoop-bucket
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v1.0.0
           description: Fixture tool for the scoop-bucket action
@@ -1173,6 +1279,7 @@ jobs:
         continue-on-error: true
         uses: ./scoop-bucket
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v1.0.0
           description: Fixture tool for the scoop-bucket action
@@ -1185,6 +1292,7 @@ jobs:
         continue-on-error: true
         uses: ./scoop-bucket
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v1.0.0
           description: Fixture tool for the scoop-bucket action
@@ -1194,6 +1302,7 @@ jobs:
         continue-on-error: true
         uses: ./scoop-bucket
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v1.0.0
           template: tests/fixtures/scoop-bucket/template/fixtool.json.in
@@ -1203,6 +1312,7 @@ jobs:
         continue-on-error: true
         uses: ./scoop-bucket
         with:
+          working-directory: tests/fixtures/crate-metadata/single
           name: fixtool
           tag: v1.0.0
           template: tests/fixtures/scoop-bucket/template-all/fixtool.json.in
@@ -1943,6 +2053,7 @@ jobs:
       - test-aur-bin-script
       - test-brew-tap-script
       - test-scoop-bucket-script
+      - test-crate-metadata-script
       - test-check-actions-script
       - test-rust-actions-script
       - test-rust-checks-script

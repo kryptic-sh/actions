@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
 # Tests aur-bin: its helpers, the generated PKGBUILD against tmxr's own
-# template, every refusal, real runs of the Arch container on generated and
-# template PKGBUILDs for releases with both architectures and with x86_64 only,
-# and the push against a local bare repository standing in for the AUR. The
-# release's .sha256 files come from a local server.
+# template, every refusal, the metadata read from the fixture crates in
+# tests/fixtures/crate-metadata, real runs of the Arch container on generated
+# and template PKGBUILDs for releases with both architectures and with x86_64
+# only and on one generated from Cargo alone, and the push against a local bare
+# repository standing in for the AUR. The release's .sha256 files come from a
+# local server.
 # Needs docker, network (the container refreshes the keyring and runs
-# pacman -Su), python3 and git.
+# pacman -Su), python3, git, cargo and jq.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 action="$root/aur-bin"
 fixtures="$root/tests/fixtures/aur-bin"
+crates="$root/tests/fixtures/crate-metadata"
 scratch=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/aur-bin-test.XXXXXX")
 server_pid=""
 cleanup() {
@@ -216,7 +219,8 @@ mkdir "$scratch/cwd" "$scratch/bin" "$scratch/runner"
 run_build() {
   : >"$scratch/outputs"
   (cd "$scratch/cwd" && env PATH="$scratch/bin:$PATH" RUNNER_TEMP="$scratch/runner" \
-    INPUT_NAME=fixtool INPUT_TAG=v1.0.0 INPUT_DESCRIPTION="The fixture" INPUT_LICENSE=MIT \
+    INPUT_NAME=fixtool INPUT_WORKING_DIRECTORY="$crates/single" INPUT_TAG=v1.0.0 \
+    INPUT_DESCRIPTION="The fixture" INPUT_LICENSE=MIT \
     INPUT_MAINTAINER="Fixture <fixture at kryptic dot sh>" INPUT_PKGREL=1 \
     INPUT_ASSET='{NAME}-v{VERSION}-{ARCH}-unknown-linux-gnu.tar.gz' INPUT_DRY_RUN=true \
     INPUT_ARCHES="x86_64 aarch64" \
@@ -255,11 +259,33 @@ expect_fail "repository that is not owner/name" "is not owner/name" GITHUB_REPOS
 expect_fail "name with a slash" "is not a package name" INPUT_NAME=a/b
 expect_fail "asset without an architecture" "must be a file name with {VERSION} and {ARCH}" INPUT_ASSET='{NAME}-v{VERSION}.tar.gz'
 expect_fail "pkgrel zero" "pkgrel '0' is not a positive integer" INPUT_PKGREL=0
-expect_fail "empty description" "description" INPUT_DESCRIPTION=
+# The bare fixture crate has no description, authors or license.
+bare=("INPUT_WORKING_DIRECTORY=$crates/workspace" INPUT_PACKAGE=bare)
+expect_fail "no description in the input or Cargo" \
+  "description is not set: pass the description input, or add \`description\` to bare's Cargo.toml" \
+  "${bare[@]}" INPUT_DESCRIPTION=
 expect_fail "description with a dollar" "description" $'INPUT_DESCRIPTION=a $(b)'
-expect_fail "empty maintainer" "maintainer is empty" INPUT_MAINTAINER=
-expect_fail "empty license" "license is empty" INPUT_LICENSE=
+expect_fail "no maintainer in the input or Cargo" \
+  "maintainer is not set: pass the maintainer input, or add \`authors\` to bare's Cargo.toml" \
+  "${bare[@]}" INPUT_MAINTAINER=
+expect_fail "maintainer with a dollar" "maintainer has a quote" $'INPUT_MAINTAINER=a $(b)'
+expect_fail "no license in the input or Cargo" \
+  "license is not set: pass the license input, or add \`license\` to bare's Cargo.toml" \
+  "${bare[@]}" INPUT_LICENSE=
+expect_fail "a license file and no license" "has only \`license-file\`" \
+  "INPUT_WORKING_DIRECTORY=$crates/workspace" INPUT_PACKAGE=license-file INPUT_LICENSE=
 expect_fail "bad license" "is not an SPDX identifier" "INPUT_LICENSE=MIT'x"
+expect_fail "a package that is not in the workspace" "package 'nope' is not a member of the workspace" \
+  INPUT_PACKAGE=nope
+expect_fail "a working directory that is not one" "working-directory '$scratch/nope' is not a directory" \
+  INPUT_WORKING_DIRECTORY="$scratch/nope"
+expect_fail "a real run whose Cargo version is not the tag's" \
+  "fixtool's Cargo.toml has version '1.0.0', not the tag 'v2.0.0' without its 'v'" \
+  INPUT_DRY_RUN=false INPUT_TAG=v2.0.0
+# A dry run on another release warns and goes on, to the checksum v2.0.0 lacks.
+expect_fail "a dry run whose Cargo version is not the tag's" \
+  "::warning::fixtool's Cargo.toml has version '1.0.0', not the tag 'v2.0.0'" INPUT_TAG=v2.0.0
+grep -qF "does not start with a SHA-256" "$out" || fail "the dry run stopped at the version, not the checksum"
 expect_fail "binary with a slash" "not a valid binary name" INPUT_BINARIES=../x
 expect_fail "bad dependency" "not a valid package name in depends" $'INPUT_DEPENDS=a$b'
 expect_fail "completions without the named binary" "binaries does not install it" \
@@ -271,7 +297,9 @@ touch "$scratch/PKGBUILD" "$scratch/.SRCINFO"
 expect_fail "a file that would replace the PKGBUILD" "would replace a generated file" INPUT_FILES="$scratch/PKGBUILD"
 expect_fail "a file that would replace the .SRCINFO" "would replace a generated file" INPUT_FILES="$scratch/.SRCINFO"
 expect_fail "two files with one name" "two files are named" \
-  "INPUT_FILES=$fixtures/template/LICENSE $fixtures/template/LICENSE"
+  "INPUT_FILES=$fixtures/template/fixtool-bin.install $fixtures/template/fixtool-bin.install"
+expect_fail "a LICENSE in files" "aur-bin now writes the AUR repository's LICENSE itself" \
+  "INPUT_FILES=$fixtures/template/fixtool-bin.install $fixtures/template/LICENSE"
 expect_fail "a test base URL that is not local" "must be an http://127.0.0.1 or http://localhost URL" \
   AUR_BIN_TEST_BASE_URL=https://example.com
 expect_fail "a release with no x86_64 checksum" "could not download" INPUT_TAG=v9.9.9
@@ -288,11 +316,46 @@ expect_fail "an empty checksum" "does not start with a SHA-256" INPUT_TAG=v2.0.0
 expect_fail "an error page for a checksum" "does not start with a SHA-256" INPUT_TAG=v3.0.0
 expect_fail "unfilled template placeholder" "unfilled placeholder" \
   INPUT_TEMPLATE="$fixtures/template-bad/PKGBUILD-bin.in"
+# A template needs only the values it holds, and the maintainer for the
+# LICENSE: the bare crate's missing description and license do not matter to
+# one without their placeholders, and do to one with them.
+expect_fail "a template with a description placeholder, and no description" "description is not set" \
+  "${bare[@]}" INPUT_DESCRIPTION= INPUT_TEMPLATE="$fixtures/template-metadata/PKGBUILD-bin.in"
+expect_fail "a template with no maintainer for its LICENSE" "maintainer is not set" \
+  "${bare[@]}" INPUT_MAINTAINER= INPUT_TEMPLATE="$fixtures/template/PKGBUILD-bin.in"
 [ ! -e "$scratch/docker-calls" ] || fail "a refusal still started a container: $(cat "$scratch/docker-calls")"
 echo "ok: no refusal started a container"
 # A container that succeeds and writes nothing is an error, not an empty file.
 printf '#!/usr/bin/env bash\nexit 0\n' >"$scratch/bin/docker"
 expect_fail "a container that wrote no .SRCINFO" "wrote no .SRCINFO"
+# The template without the placeholders of the bare crate's missing values
+# gets as far as the container.
+expect_fail "a template without the missing values' placeholders" "wrote no .SRCINFO" \
+  "${bare[@]}" INPUT_DESCRIPTION= INPUT_LICENSE= INPUT_TEMPLATE="$fixtures/template/PKGBUILD-bin.in"
+# The metadata placeholders are filled from the same values a generated
+# PKGBUILD uses: the inputs where given, Cargo's otherwise. The log shows the
+# PKGBUILD the container would have read.
+lines_of_log() { sed -n '/^::group::PKGBUILD$/,/^::endgroup::$/p' "$out"; }
+expect_fail "a template's metadata placeholders, from Cargo" "wrote no .SRCINFO" \
+  "INPUT_WORKING_DIRECTORY=$crates/workspace" INPUT_DESCRIPTION= INPUT_LICENSE= INPUT_MAINTAINER= \
+  INPUT_TEMPLATE="$fixtures/template-metadata/PKGBUILD-bin.in"
+lines_of_log >"$scratch/filled"
+has_line() { grep -qxF -- "$2" "$1" || fail "$(basename "$1") lacks the line: $2"; }
+has_line "$scratch/filled" '# Maintainer: Fixture Maintainer <maintainer@example.com>'
+has_line "$scratch/filled" '_pkgname=fixtool'
+has_line "$scratch/filled" 'pkgdesc="Fixture tool for the kryptic-sh actions, read from Cargo (binary release)"'
+has_line "$scratch/filled" 'url="https://www.kryptic.sh/projects/fixtool/"'
+has_line "$scratch/filled" "license=('MIT' 'Apache-2.0')"
+echo "ok: a template's metadata placeholders hold Cargo's values"
+expect_fail "a template's metadata placeholders, from the inputs" "wrote no .SRCINFO" \
+  "INPUT_WORKING_DIRECTORY=$crates/workspace" "INPUT_DESCRIPTION=Given & kept / as is {MAINTAINER} {OTHER}" \
+  INPUT_LICENSE=0BSD INPUT_URL=https://x.invalid/ INPUT_TEMPLATE="$fixtures/template-metadata/PKGBUILD-bin.in"
+lines_of_log >"$scratch/filled"
+has_line "$scratch/filled" '# Maintainer: Fixture <fixture at kryptic dot sh>'
+has_line "$scratch/filled" 'pkgdesc="Given & kept / as is {MAINTAINER} {OTHER}"'
+has_line "$scratch/filled" 'url="https://x.invalid/"'
+has_line "$scratch/filled" "license=('0BSD')"
+echo "ok: a template's metadata placeholders hold the inputs, as given"
 # Architectures on separate lines are both used: the second one's checksum is
 # fetched, which the build reaches before it starts the container.
 expect_fail "arches on separate lines are all used" \
@@ -307,7 +370,8 @@ grep -qE '(^|[^-])curl [^|]*-fsSL' "$action/build.sh" || fail "build.sh does not
 if grep -E '(^|[^-a-z])curl ' "$action/build.sh" | grep -vq -- '-fsSL'; then fail "build.sh has a curl without -fsSL"; fi
 
 # --- the container: a real makepkg --printsrcinfo ---
-# build_mode <generated|template|x86_64|template-x86_64>: render for the fixture, then check it.
+# build_mode <generated|template|x86_64|template-x86_64|cargo>: render for the
+# fixture, then check it.
 build_mode() {
   local mode="$1" want_version=1.0.0
   case "$mode" in
@@ -318,17 +382,23 @@ build_mode() {
     run_build INPUT_BINARIES="fixtool fixtool-extra" INPUT_COMPLETIONS=true INPUT_MAN=true \
       INPUT_LICENSE="MIT Apache-2.0" INPUT_DEPENDS=glibc INPUT_PKGREL=3 \
       INPUT_MAINTAINER="Fixture <fixture at kryptic dot sh>" \
+      "INPUT_DESCRIPTION=The aur-bin action's fixture" \
       "INPUT_OPTDEPENDS=vulkan-driver: a Vulkan driver" || fail "${mode} build"
   elif [ "$mode" = template ]; then
-    run_build INPUT_TEMPLATE="$fixtures/template/PKGBUILD-bin.in" \
-      "INPUT_FILES=$fixtures/template/LICENSE $fixtures/template/fixtool-bin.install" || fail "${mode} build"
+    run_build INPUT_TEMPLATE="$fixtures/template/PKGBUILD-bin.in" INPUT_MAINTAINER= \
+      "INPUT_FILES=$fixtures/template/fixtool-bin.install" || fail "${mode} build"
+  elif [ "$mode" = cargo ]; then
+    # No metadata input at all: everything from the workspace fixture crate.
+    run_build "INPUT_WORKING_DIRECTORY=$crates/workspace" INPUT_DESCRIPTION= INPUT_LICENSE= \
+      INPUT_MAINTAINER= || fail "${mode} build"
   elif [ "$mode" = x86_64 ]; then
     # Version 5.0.0 has no aarch64 checksum to download.
-    run_build INPUT_TAG=v5.0.0 INPUT_ARCHES=x86_64 || fail "${mode} build"
+    run_build INPUT_TAG=v5.0.0 INPUT_ARCHES=x86_64 INPUT_MAINTAINER= || fail "${mode} build"
   else
-    run_build INPUT_TAG=v5.0.0 INPUT_ARCHES=x86_64 \
+    run_build INPUT_TAG=v5.0.0 INPUT_ARCHES=x86_64 INPUT_MAINTAINER= \
       INPUT_TEMPLATE="$fixtures/template-x86_64/PKGBUILD-bin.in" || fail "${mode} build"
   fi
+  cp "$out" "$out.build"
   directory=$(sed -n 's/^directory=//p' "$scratch/outputs")
   [ "$directory" = "$scratch/runner/aur-bin-out/fixtool-bin" ] || fail "${mode}: directory output is '${directory}'"
   "$root/tests/aur-bin-verify.sh" "$mode" "$directory" >"$out" 2>&1 || fail "${mode}: rendered files"
@@ -342,6 +412,9 @@ build_mode generated
 build_mode template
 build_mode x86_64
 build_mode template-x86_64
+grep -qF "::warning::fixtool's Cargo.toml has version '1.0.0', not the tag 'v5.0.0'" "$out.build" ||
+  fail "the dry run of v5.0.0 did not warn that Cargo's version is 1.0.0"
+build_mode cargo
 expect_fail "a template whose arch is not arches" "the PKGBUILD's arch is not x86_64" \
   INPUT_TAG=v5.0.0 INPUT_ARCHES=x86_64 INPUT_TEMPLATE="$fixtures/template-archmismatch/PKGBUILD-bin.in"
 expect_fail "a template whose source names another file" \
@@ -425,7 +498,7 @@ check_eq "a dry run says so" "$(cat "$scratch/push-outputs")" "pushed=false"
 
 run_push AUR_BIN_TEST_REMOTE="$scratch/aur.git" || fail "first push"
 check_eq "the first push's commit message" "$(remote_log)" "fixtool-bin 1.0.0-1"
-check_eq "the first push's files" "$(remote_files)" ".SRCINFO PKGBUILD "
+check_eq "the first push's files" "$(remote_files)" ".SRCINFO LICENSE PKGBUILD "
 check_eq "the first push reports it" "$(cat "$scratch/push-outputs")" "pushed=true"
 "$real_git" -C "$scratch/aur.git" show master:PKGBUILD | cmp - "$scratch/runner/aur-bin-out/fixtool-bin/PKGBUILD" ||
   fail "the pushed PKGBUILD is not the rendered one"
@@ -457,7 +530,7 @@ check_eq "a changed release pushes a new commit" "$(remote_log | tr '\n' '|')" "
 # A template with its files.
 new_remote
 run_build INPUT_DRY_RUN=false INPUT_TEMPLATE="$fixtures/template/PKGBUILD-bin.in" \
-  "INPUT_FILES=$fixtures/template/LICENSE $fixtures/template/fixtool-bin.install" || fail "template real-run build"
+  "INPUT_FILES=$fixtures/template/fixtool-bin.install" || fail "template real-run build"
 run_push AUR_BIN_TEST_REMOTE="$scratch/aur.git" || fail "template push"
 check_eq "a template's commit message uses its own pkgrel" "$(remote_log)" "fixtool-bin 1.0.0-2"
 check_eq "a template's files" "$(remote_files)" ".SRCINFO LICENSE PKGBUILD fixtool-bin.install "

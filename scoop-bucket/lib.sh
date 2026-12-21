@@ -23,6 +23,12 @@ is_manifest_text() {
   [[ -n "$1" && "$1" != *[[:cntrl:]]* ]]
 }
 
+# Prints a value as the body of a JSON string: escaped, without the quotes.
+#   json_string_body <value>
+json_string_body() {
+  jq -rn --arg v "$1" '$v | @json | .[1:-1]'
+}
+
 # One entry of depends: a package name, optionally in a bucket (`bucket/name`).
 is_dependency() {
   local pattern='^([A-Za-z0-9][A-Za-z0-9._+-]*/)?[A-Za-z0-9][A-Za-z0-9._+-]*$'

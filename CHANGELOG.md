@@ -26,6 +26,68 @@ and this project adheres to
   failed and no check ran; the `setup-step` output names the setup step that
   failed. `setup-ok` says whether setup succeeded, for a caller's own later
   steps to gate on with `!cancelled()`.
+- `alpine-apk`, `aur-bin`, `brew-tap`, `scoop-bucket`: package metadata from the
+  packaged crate's `Cargo.toml`, read with `cargo metadata --no-deps` in the new
+  `working-directory` input from the workspace member named by the new `package`
+  input (default the `name` input). An input still wins; an empty one takes
+  Cargo's `description`, `license`, `homepage` (else `repository` without a
+  trailing `.git`, else the GitHub URL), first `authors` entry (the maintainer)
+  and bin targets (else the name); a value neither gives fails naming the Cargo
+  key to add. A `license` of identifiers joined by `OR` becomes `aur-bin`'s
+  array, `brew-tap`'s `any_of:` and `scoop-bucket`'s `|` list, and stays an
+  expression for `alpine-apk`; `AND`, `WITH`, parentheses or a `license-file`
+  alone fail. A missing `cargo`, a failing `cargo metadata` or a `package` that
+  is not a workspace member fails the action.
+- The same four: a `[package.metadata.kryptic]` table in the packaged crate for
+  what Cargo has no field for: `completions` and `man`, `aur.depends`,
+  `aur.optdepends`, `alpine.depends`, `scoop.depends`, `scoop.notes` and
+  `brew.description` (used by `brew-tap` in place of the crate's description).
+  An unknown key or a value of the wrong type fails the action.
+- The same four: a real run fails when the package's Cargo `version` is not the
+  tag without its `v`; a dry run warns.
+- The same four: templates get `{NAME}`, `{DESCRIPTION}`, `{LICENSE}` and
+  `{HOMEPAGE}` (and `{MAINTAINER}` for `aur-bin` and `alpine-apk`) filled from
+  the same values a generated file uses, escaped for a JSON string in
+  `scoop-bucket`. A template only needs the values it holds a placeholder for.
+- `aur-bin`: writes the AUR repository's `LICENSE` itself, in generated and
+  template mode: the 0BSD license that Arch's RFC 40 puts AUR package sources
+  under, with the maintainer as the copyright holder, and pushes it beside the
+  `PKGBUILD` and `.SRCINFO`.
+- `brew-tap`: before `brew style`, the description is checked against the rules
+  of Homebrew's `desc_helper.rb` (no leading or trailing whitespace,
+  "command-line" spelled with its hyphen, no leading A, An or The, a capital
+  first letter unless the first word is iOS, iPhone or macOS, not starting with
+  the formula name in any spelling Homebrew catches, no full stop unless it ends
+  in "etc.", at most 80 characters), and a failure names the rule. Its emoji and
+  symbol rule is left to `brew style`, which still has the final word.
+- `alpine-apk`: a description longer than abuild's 128 characters fails before
+  the build.
+
+### Changed
+
+- **Breaking:** `alpine-apk`, `aur-bin`, `brew-tap`, `scoop-bucket`: the caller
+  must check the repository out (`actions/checkout`) and have `cargo` on the
+  runner, even with every metadata input given: the package's `Cargo.toml` is
+  always read, for the version check if nothing else. A repo whose root is not
+  the workspace passes `working-directory`; one whose packaged crate is not
+  named after the repository passes `package`.
+- **Breaking:** `aur-bin`, `alpine-apk`: the `maintainer` defaults
+  (`kryptic.sh <hello at kryptic dot sh>` and `mxaddict <mxaddict@kryptic.sh>`)
+  are gone. The maintainer is the first of the crate's `authors`, written as it
+  is there; a crate with no `authors` and no `maintainer` input fails.
+- **Breaking:** `aur-bin`: a `LICENSE` in `files` fails, since the action now
+  writes the AUR repository's `LICENSE` itself. Drop `pkg/aur/LICENSE` from
+  `files`.
+- **Breaking:** `aur-bin`: a description taken from Cargo gets
+  ` (binary release)` added; a `description` input is used exactly as given, as
+  before.
+- **Breaking:** `alpine-apk`, `aur-bin`, `brew-tap`, `scoop-bucket`: `binaries`
+  defaults to every bin target of the package, not to the name. A crate with a
+  bin target its release archive does not hold must pass `binaries`, or the
+  install fails.
+- `alpine-apk`, `aur-bin`, `brew-tap`: `completions` and `man` default to the
+  crate's `[package.metadata.kryptic]` values, else `false`, rather than
+  `false`.
 
 ## [0.7.0] - 2026-12-22
 

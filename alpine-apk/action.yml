@@ -8,10 +8,23 @@ inputs:
     description: Package name. Default is the repository's name.
     required: false
     default: ''
+  package:
+    description: >-
+      The Cargo package whose metadata fills what no input gives: a member of
+      the workspace in working-directory. Default is the name input.
+    required: false
+    default: ''
+  working-directory:
+    description: >-
+      Directory `cargo metadata` runs in, a directory of the workspace that
+      holds the package.
+    required: false
+    default: '.'
   version:
     description: >-
       Package version, digits and letters with . and _ (no hyphen). Default is
-      the tag without its v. A real run requires it to match the tag.
+      the tag without its v. A real run requires it to match the tag, and the
+      package's Cargo version to be the tag without its v.
     required: false
     default: ''
   tag:
@@ -19,49 +32,62 @@ inputs:
     required: false
     default: ${{ github.ref_name }}
   description:
-    description: One-line package description. Required unless template is set.
+    description: >-
+      One-line package description, at most 128 characters. Default is the
+      package's Cargo description.
     required: false
     default: ''
   url:
-    description: Package homepage. Default is the repository's URL.
+    description: >-
+      Package homepage. Default is the package's Cargo homepage, else its
+      repository, else the repository's URL.
     required: false
     default: ''
   license:
-    description: SPDX licence expression. Required unless template is set.
+    description: >-
+      SPDX licence expression. Default is the package's Cargo license.
     required: false
     default: ''
   maintainer:
-    description: The `# Maintainer:` header of the generated APKBUILD.
+    description: >-
+      The `# Maintainer:` header of the generated APKBUILD. Default is the
+      first of the package's Cargo authors.
     required: false
-    default: mxaddict <mxaddict@kryptic.sh>
+    default: ''
   binaries:
     description: >-
       Whitespace-separated binaries in the tarball to install in /usr/bin.
-      Default is the package name.
+      Default is the package's bin targets, else the name.
     required: false
     default: ''
   depends:
     description: >-
       Whitespace-separated Alpine package names needed at run time, such as
       libraries the binary loads with dlopen. Bare names only: no `so:` or
-      `cmd:` dependencies and no version constraints.
+      `cmd:` dependencies and no version constraints. Default is the package's
+      `[package.metadata.kryptic.alpine]` depends.
     required: false
     default: ''
   completions:
     description: >-
-      Install bash, zsh and fish completions from `<name> --completions
-      <shell>`.
+      'true' installs bash, zsh and fish completions from `<name> --completions
+      <shell>`. Default is the package's `[package.metadata.kryptic]`
+      completions, else false.
     required: false
-    default: 'false'
+    default: ''
   man:
-    description: Install the man page from `<name> --man`.
+    description: >-
+      'true' installs the man page from `<name> --man`. Default is the
+      package's `[package.metadata.kryptic]` man, else false.
     required: false
-    default: 'false'
+    default: ''
   template:
     description: >-
       Path of a repo's APKBUILD.in, used instead of generating an APKBUILD.
-      {VERSION} and {SHA512_X86_64} are filled in; any other {PLACEHOLDER} fails
-      the action. Regular files beside it are copied beside the APKBUILD.
+      {VERSION} and {SHA512_X86_64} are filled in, and {NAME}, {DESCRIPTION},
+      {LICENSE}, {HOMEPAGE} and {MAINTAINER} from the same values a generated
+      APKBUILD uses; any other {PLACEHOLDER} fails the action. Regular files
+      beside it are copied beside the APKBUILD.
     required: false
     default: ''
   token:
@@ -106,6 +132,8 @@ runs:
       shell: bash
       env:
         INPUT_NAME: ${{ inputs.name }}
+        INPUT_PACKAGE: ${{ inputs.package }}
+        INPUT_WORKING_DIRECTORY: ${{ inputs.working-directory }}
         INPUT_VERSION: ${{ inputs.version }}
         INPUT_TAG: ${{ inputs.tag }}
         INPUT_DESCRIPTION: ${{ inputs.description }}

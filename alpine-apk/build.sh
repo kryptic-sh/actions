@@ -2,16 +2,20 @@
 # Builds an Alpine .apk from a release tarball inside an Alpine container, and
 # uploads it to the tag's release.
 #
-# Inputs arrive through the environment (set by action.yml):
+# Inputs arrive through the environment (set by action.yml). An empty
+# metadata input takes the Cargo package's value (lib/crate-metadata.sh):
 #   INPUT_NAME         package name
+#   INPUT_PACKAGE      the Cargo package to read; empty is the name
+#   INPUT_WORKING_DIRECTORY  where `cargo metadata` runs; empty is "."
 #   INPUT_VERSION      package version; empty takes it from INPUT_TAG
 #   INPUT_TAG          the release tag, "vX.Y.Z"
-#   INPUT_DESCRIPTION  one-line description (generated APKBUILD)
-#   INPUT_URL          homepage; empty is the repository's URL
-#   INPUT_LICENSE      SPDX licence expression (generated APKBUILD)
-#   INPUT_MAINTAINER   the "# Maintainer:" header (generated APKBUILD)
+#   INPUT_DESCRIPTION  one-line description, at most 128 characters
+#   INPUT_URL          homepage; empty is Cargo's homepage, else its
+#                      repository, else the repository's URL
+#   INPUT_LICENSE      SPDX licence expression
+#   INPUT_MAINTAINER   the "# Maintainer:" header; empty is Cargo's first author
 #   INPUT_BINARIES     whitespace-separated binaries to install in /usr/bin;
-#                      empty is the package name
+#                      empty is Cargo's bin targets, else the name
 #   INPUT_DEPENDS      whitespace-separated run-time packages
 #   INPUT_COMPLETIONS  "true" installs `<name> --completions <shell>` output
 #   INPUT_MAN          "true" installs `<name> --man` output as a man page
@@ -27,6 +31,8 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=lib.sh
 source "$here/lib.sh"
+# shellcheck source=../lib/crate-metadata.sh
+source "$here/../lib/crate-metadata.sh"
 
 fail() {
   echo "::error::$*"
@@ -34,6 +40,8 @@ fail() {
 }
 
 name=${INPUT_NAME:-}
+package=${INPUT_PACKAGE:-}
+working_directory=${INPUT_WORKING_DIRECTORY:-.}
 tag=${INPUT_TAG:-}
 version=${INPUT_VERSION:-}
 description=${INPUT_DESCRIPTION:-}
@@ -42,17 +50,18 @@ license=${INPUT_LICENSE:-}
 maintainer=${INPUT_MAINTAINER:-}
 binaries=${INPUT_BINARIES:-}
 depends=${INPUT_DEPENDS:-}
-completions=${INPUT_COMPLETIONS:-false}
-man=${INPUT_MAN:-false}
+completions=${INPUT_COMPLETIONS:-}
+man=${INPUT_MAN:-}
 template=${INPUT_TEMPLATE:-}
 tarball=${INPUT_TARBALL:-}
 dry_run=${INPUT_DRY_RUN:-false}
 image=${INPUT_IMAGE:-}
 repository=${GITHUB_REPOSITORY:-}
 
+# completions and man may be empty, for Cargo's value; dry_run never is.
 for flag in dry_run completions man; do
   case "${!flag}" in
-    true | false) ;;
+    true | false | '') ;;
     *) fail "${flag//_/-} must be 'true' or 'false', got '${!flag}'" ;;
   esac
 done
@@ -60,11 +69,6 @@ done
 [ -n "$image" ] || fail "image is empty"
 [ -n "$name" ] || name=${repository#*/}
 is_word "$name" || fail "name '${name}' is not a package name (lower-case letters, digits, . _ + -)"
-[ -n "$binaries" ] || binaries=$name
-# Unquoted on purpose: whitespace-separated lists.
-for word in $binaries $depends; do
-  is_word "$word" || fail "'${word}' is not a valid package or binary name"
-done
 
 # A real run publishes under the tag, so the tag must be a version tag whatever
 # the version input says.
@@ -83,15 +87,47 @@ if [ "$dry_run" = false ] && [ "$version" != "${tag#v}" ]; then
   fail "version '${version}' is not the tag '${tag}' without its 'v'"
 fi
 
-if [ -z "$template" ]; then
-  [ -n "$url" ] || url="https://github.com/${repository:-example.invalid/$name}"
-  for field in description url license maintainer; do
-    is_plain_text "${!field}" ||
-      fail "$field is empty or has a quote, \$, backtick, backslash or control character in it"
-  done
-elif [ ! -f "$template" ]; then
-  fail "template '${template}' does not exist"
+[ -z "$template" ] || [ -f "$template" ] || fail "template '${template}' does not exist"
+
+# What no input gives comes from the package's Cargo.toml: each value a
+# generated APKBUILD uses, and each a template holds the placeholder of.
+load_crate_metadata "${package:-$name}" "$working_directory" || exit 1
+check_crate_version "$tag" "$dry_run" || exit 1
+# uses <PLACEHOLDER>: success when the APKBUILD will hold that value.
+uses() { [ -z "$template" ] || template_uses "$template" "$1"; }
+if uses DESCRIPTION; then
+  from_crate description description "$CRATE_DESCRIPTION" description || exit 1
+  fits_apk_description "$description" ||
+    fail "description is ${#description} characters, more than Alpine's ${APK_DESCRIPTION_MAX}: '${description}'"
 fi
+if uses HOMEPAGE; then
+  [ -n "$url" ] || url=${CRATE_HOMEPAGE:-https://github.com/${repository:-example.invalid/$name}}
+fi
+if uses MAINTAINER; then
+  from_crate maintainer maintainer "$CRATE_AUTHOR" authors || exit 1
+fi
+if uses LICENSE && [ -z "$license" ]; then
+  # Cargo's expression, kept as one: Alpine's license is an SPDX expression.
+  resolve_license license || exit 1
+  license=${license// / OR }
+fi
+# Each value the APKBUILD holds is written inside double quotes.
+for pair in description=DESCRIPTION url=HOMEPAGE license=LICENSE maintainer=MAINTAINER; do
+  field=${pair%%=*}
+  uses "${pair#*=}" || continue
+  is_plain_text "${!field}" ||
+    fail "$field is empty or has a quote, \$, backtick, backslash or control character in it"
+done
+if [ -z "$template" ]; then
+  [ -n "$binaries" ] || binaries=${CRATE_BINARIES:-$name}
+  [ -n "$depends" ] || depends=$CRATE_ALPINE_DEPENDS
+  [ -n "$completions" ] || completions=${CRATE_COMPLETIONS:-false}
+  [ -n "$man" ] || man=${CRATE_MAN:-false}
+fi
+# Unquoted on purpose: whitespace-separated lists.
+for word in $binaries $depends; do
+  is_word "$word" || fail "'${word}' is not a valid package or binary name"
+done
 
 asset=$(asset_name "$name" "$version")
 
@@ -121,10 +157,16 @@ if [ -n "$template" ]; then
     [ -f "$sibling" ] || continue
     [ "$sibling" -ef "$template" ] || cp "$sibling" "$scratch/in/"
   done
-  render_template "$template" "$version" "$sha512" >"$scratch/in/APKBUILD"
-  if ! unfilled=$(unfilled_placeholders "$scratch/in/APKBUILD"); then
+  render_template "$template" "$version" "$sha512" >"$scratch/versioned"
+  fill_placeholders "$scratch/versioned" NAME="$name" DESCRIPTION="$description" \
+    LICENSE="$license" HOMEPAGE="$url" MAINTAINER="$maintainer" >"$scratch/in/APKBUILD"
+  # What the template leaves unfilled, with the metadata placeholders blanked:
+  # a value holding a {PLACEHOLDER} is the caller's text, not the template's.
+  fill_placeholders "$scratch/versioned" NAME= DESCRIPTION= LICENSE= HOMEPAGE= MAINTAINER= \
+    >"$scratch/template-left"
+  if ! unfilled=$(unfilled_placeholders "$scratch/template-left"); then
     echo "$unfilled"
-    fail "unfilled placeholder in ${template}; only {VERSION} and {SHA512_X86_64} are filled"
+    fail "unfilled placeholder in ${template}; only {VERSION}, {SHA512_X86_64}, {NAME}, {DESCRIPTION}, {LICENSE}, {HOMEPAGE} and {MAINTAINER} are filled"
   fi
 else
   render_generated "$name" "$version" "$description" "$url" "$license" "$maintainer" \

@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 # Tests scoop-bucket: its helpers, the generated manifest against tmxr's, gatr's
-# and lyr's own templates, every refusal, real runs of the build on generated
-# and template manifests for one architecture and for both, and the push
-# against a local bare repository standing in for the bucket. The release's
-# .sha256 files come from a local server.
-# Needs python3, curl, git and jq.
+# and lyr's own templates, every refusal, the metadata read from the fixture
+# crates in tests/fixtures/crate-metadata, real runs of the build on generated
+# and template manifests for one architecture and for both and on one generated
+# from Cargo alone, and the push against a local bare repository standing in
+# for the bucket. The release's .sha256 files come from a local server.
+# Needs python3, curl, git, jq and cargo.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 action="$root/scoop-bucket"
 fixtures="$root/tests/fixtures/scoop-bucket"
+crates="$root/tests/fixtures/crate-metadata"
 scratch=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/scoop-bucket-test.XXXXXX")
 server_pid=""
 cleanup() {
@@ -217,7 +219,8 @@ generated_inputs=(INPUT_BINARIES="fixtool fixtool-extra" INPUT_DEPENDS=nerd-font
 run_build() {
   : >"$scratch/outputs"
   (cd "$scratch/cwd" && env RUNNER_TEMP="$scratch/runner" \
-    INPUT_NAME=fixtool INPUT_TAG=v1.0.0 INPUT_DESCRIPTION="Fixture tool for the scoop-bucket action" \
+    INPUT_NAME=fixtool INPUT_WORKING_DIRECTORY="$crates/single" INPUT_TAG=v1.0.0 \
+    INPUT_DESCRIPTION="Fixture tool for the scoop-bucket action" \
     INPUT_LICENSE=MIT INPUT_ASSET='{NAME}-v{VERSION}-{TARGET}.zip' INPUT_DRY_RUN=true \
     INPUT_TARGETS="$x_target" GITHUB_REPOSITORY=kryptic-sh/actions \
     SCOOP_BUCKET_TEST_BASE_URL="http://127.0.0.1:${port}" \
@@ -256,12 +259,25 @@ expect_fail "dry run with no tag and no version" "set version" INPUT_TAG=main
 expect_fail "hyphenated tag" "is not a manifest version" INPUT_TAG=v1.0.0-rc1
 expect_fail "version that is not the tag's" "is not the tag 'v1.0.0'" INPUT_DRY_RUN=false INPUT_VERSION=2.0.0
 expect_fail "missing template" "template '$scratch/nope.json.in' does not exist" INPUT_TEMPLATE="$scratch/nope.json.in"
-expect_fail "empty description" "description is empty or has" INPUT_DESCRIPTION=
-expect_fail "description with a newline" "description is empty or has" $'INPUT_DESCRIPTION=a\nb'
+# The bare fixture crate has no description, authors or license.
+bare=("INPUT_WORKING_DIRECTORY=$crates/workspace" INPUT_PACKAGE=bare)
+expect_fail "a package that is not in the workspace" "package 'nope' is not a member of the workspace" \
+  INPUT_PACKAGE=nope
+expect_fail "a real run whose Cargo version is not the tag's" \
+  "fixtool's Cargo.toml has version '1.0.0', not the tag 'v2.0.0' without its 'v'" \
+  INPUT_DRY_RUN=false INPUT_TAG=v2.0.0
+expect_fail "no description in the input or Cargo" \
+  "description is not set: pass the description input, or add \`description\` to bare's Cargo.toml" \
+  "${bare[@]}" INPUT_DESCRIPTION=
+expect_fail "description with a newline" "description has a control character" $'INPUT_DESCRIPTION=a\nb'
 expect_fail "homepage with a tab" "homepage has a control character" $'INPUT_HOMEPAGE=https://x.invalid/\ty'
-expect_fail "notes with a newline" "notes has a control character" $'INPUT_NOTES=a\nb'
-expect_fail "empty license" "license is empty" INPUT_LICENSE=
+expect_fail "no license in the input or Cargo" \
+  "license is not set: pass the license input, or add \`license\` to bare's Cargo.toml" \
+  "${bare[@]}" INPUT_LICENSE=
+expect_fail "a license file and no license" "has only \`license-file\`" \
+  "INPUT_WORKING_DIRECTORY=$crates/workspace" INPUT_PACKAGE=license-file INPUT_LICENSE=
 expect_fail "bad license" "is not an SPDX identifier" "INPUT_LICENSE=MIT'x"
+expect_fail "notes with a newline" "notes has a control character" $'INPUT_NOTES=a\nb'
 expect_fail "binary with a slash" "not a valid binary name" INPUT_BINARIES=../x
 expect_fail "dependency with two slashes" "is not a valid dependency" INPUT_DEPENDS=a/b/c
 expect_fail "a test base URL that is not local" "must be an http://127.0.0.1 or http://localhost URL" \
@@ -272,6 +288,10 @@ expect_fail "a release with no aarch64 checksum" \
   "could not download http://127.0.0.1:${port}/fixtool-v5.0.0-aarch64-pc-windows-msvc.zip.sha256" \
   INPUT_TAG=v5.0.0 "INPUT_TARGETS=$x_target $a_target"
 expect_fail "an empty checksum" "does not start with a SHA-256" INPUT_TAG=v2.0.0
+# A dry run on another release warns and goes on, to that release's checksum.
+grep -qF "::warning::fixtool's Cargo.toml has version '1.0.0', not the tag 'v2.0.0'" "$out" ||
+  fail "a dry run whose Cargo version is not the tag's did not warn"
+echo "ok: a dry run whose Cargo version is not the tag's warns"
 expect_fail "an error page for a checksum" "does not start with a SHA-256" INPUT_TAG=v3.0.0
 # The manifest, in the order build.sh checks it. Every template below holds a
 # placeholder for each listed target (the "##" key of template-nosum and
@@ -282,7 +302,6 @@ expect_fail "a template without a placeholder for a listed target" \
 expect_fail "a template with a placeholder for an unlisted target" "unfilled placeholder" \
   INPUT_TEMPLATE="$fixtures/template-all/fixtool.json.in"
 expect_fail "unfilled template placeholder" "unfilled placeholder" INPUT_TEMPLATE="$fixtures/template-bad/fixtool.json.in"
-expect_fail "unfilled placeholder in a generated manifest" "unfilled placeholder" 'INPUT_DESCRIPTION=a {B}'
 expect_fail "a template that is not JSON" "the manifest is not valid JSON" INPUT_TEMPLATE="$fixtures/template-badjson/fixtool.json.in"
 expect_fail "a template that is a JSON array" "the manifest is not a JSON object" INPUT_TEMPLATE="$fixtures/template-array/fixtool.json.in"
 expect_fail "a template with no bin" "the manifest has no bin" INPUT_TEMPLATE="$fixtures/template-nobin/fixtool.json.in"
@@ -330,8 +349,42 @@ grep -qF "Downloading http://127.0.0.1:${port}/fixtool-v1.0.0-x86_64-pc-windows-
 grep -qE '(^|[^-])curl [^|]*-fsSL' "$action/build.sh" || fail "build.sh does not download with curl -fsSL"
 if grep -E '(^|[^-a-z])curl ' "$action/build.sh" | grep -vq -- '-fsSL'; then fail "build.sh has a curl without -fsSL"; fi
 
+# A template needs only the values it holds.
+rm -rf "$scratch/runner" && mkdir "$scratch/runner"
+expect_fail "a template with a description placeholder, and no description" "description is not set" \
+  "${bare[@]}" INPUT_DESCRIPTION= INPUT_TEMPLATE="$fixtures/template-metadata/fixtool.json.in"
+run_build "${bare[@]}" INPUT_DESCRIPTION= INPUT_LICENSE= INPUT_TEMPLATE="$fixtures/template/fixtool.json.in" ||
+  fail "a template without the missing values' placeholders"
+echo "ok: a template without the missing values' placeholders"
+# The metadata placeholders hold the inputs where given, as JSON strings, and
+# Cargo's values otherwise.
+manifest="$scratch/runner/scoop-bucket-out/fixtool/bucket/fixtool.json"
+rm -rf "$scratch/runner" && mkdir "$scratch/runner"
+run_build "INPUT_WORKING_DIRECTORY=$crates/workspace" INPUT_DESCRIPTION= INPUT_LICENSE= \
+  INPUT_TEMPLATE="$fixtures/template-metadata/fixtool.json.in" || fail "a template filled from Cargo"
+check_eq "a template's metadata, from Cargo" \
+  "$(jq -c '[.description, .homepage, .license, .bin]' "$manifest")" \
+  '["Fixture tool for the kryptic-sh actions, read from Cargo","https://www.kryptic.sh/projects/fixtool/","MIT|Apache-2.0","fixtool.exe"]'
+rm -rf "$scratch/runner" && mkdir "$scratch/runner"
+run_build "INPUT_WORKING_DIRECTORY=$crates/workspace" 'INPUT_DESCRIPTION=Say "hi" \ & /go' \
+  INPUT_HOMEPAGE=https://x.invalid/ INPUT_TEMPLATE="$fixtures/template-metadata/fixtool.json.in" ||
+  fail "a template filled from the inputs"
+check_eq "a template's metadata, from the inputs, escaped" \
+  "$(jq -c '[.description, .homepage, .license]' "$manifest")" '["Say \"hi\" \\ & /go","https://x.invalid/","MIT"]'
+
+# A value holding a {PLACEHOLDER} is the caller's text: it comes out as
+# written, generated or through a template's {DESCRIPTION}.
+for template in "" "$fixtures/template-metadata/fixtool.json.in"; do
+  rm -rf "$scratch/runner" && mkdir "$scratch/runner"
+  run_build "INPUT_DESCRIPTION=Formats {JSON} files" INPUT_TEMPLATE="$template" ||
+    fail "a description holding {JSON}${template:+, through a template}"
+  check_eq "a description holding {JSON}${template:+, through a template}, as written" \
+    "$(jq -r .description "$manifest")" "Formats {JSON} files"
+done
+
 # --- successful builds, each checked against literals ---
-# build_mode <generated|template|all-targets|all-targets-lines|template-all|arm64>
+# build_mode <generated|template|all-targets|all-targets-lines|template-all|arm64|
+#   cargo>
 build_mode() {
   local mode="$1" verify="$1"
   rm -rf "$scratch/runner" && mkdir "$scratch/runner"
@@ -360,6 +413,11 @@ build_mode() {
     arm64)
       run_build "${generated_inputs[@]}" "INPUT_TARGETS=$a_target" || fail "${mode} build"
       ;;
+    cargo)
+      # No metadata input at all: everything from the workspace fixture crate.
+      run_build "INPUT_WORKING_DIRECTORY=$crates/workspace" INPUT_DESCRIPTION= INPUT_LICENSE= ||
+        fail "${mode} build"
+      ;;
   esac
   directory=$(sed -n 's/^directory=//p' "$scratch/outputs")
   [ "$directory" = "$scratch/runner/scoop-bucket-out/fixtool" ] || fail "${mode}: directory output is '${directory}'"
@@ -375,6 +433,7 @@ build_mode all-targets
 build_mode all-targets-lines
 build_mode template-all
 build_mode arm64
+build_mode cargo
 
 # --- the push, against a local bare repository ---
 # A git shim records what the ssh command looked like while the key existed.

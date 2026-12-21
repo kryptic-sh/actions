@@ -1,0 +1,17 @@
+# Maintainer: {MAINTAINER}
+pkgname={NAME}
+pkgver={VERSION}
+pkgrel=0
+pkgdesc="{DESCRIPTION}"
+url="{HOMEPAGE}"
+arch="x86_64"
+license="{LICENSE}"
+options="!check !strip"
+source="fixtool-v$pkgver-x86_64-unknown-linux-musl.tar.gz::https://example.invalid/fixtool-v$pkgver-x86_64-unknown-linux-musl.tar.gz"
+
+package() {
+    install -Dm755 "$srcdir/fixtool" "$pkgdir/usr/bin/fixtool"
+    install -Dm644 "$srcdir/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
+
+sha512sums="{SHA512_X86_64}  fixtool-v$pkgver-x86_64-unknown-linux-musl.tar.gz"

@@ -36,6 +36,67 @@ is_formula_text() {
   is_plain_text "$1" && [[ "$1" != *'#{'* && "$1" != *'#@'* ]]
 }
 
+# Homebrew's rules for a formula's desc, transcribed from
+# Library/Homebrew/rubocops/shared/desc_helper.rb in Homebrew/brew at
+# 32a8866f741cf6a8768c5ce368005f2c52a9b1f0 (`audit_desc`, the cop `brew style`
+# runs). Not transcribed: its \p{So} rule (no Unicode emoji or symbol), which
+# POSIX regular expressions cannot name; `brew style` checks that one.
+BREW_DESC_MAX=80
+# Words a desc may start with in lower case (VALID_LOWERCASE_WORDS).
+BREW_DESC_LOWERCASE_WORDS="iOS iPhone macOS"
+
+# Prints the first of Homebrew's rules for a formula's desc, in desc_helper.rb's
+# order, that a description breaks, and succeeds; fails, printing nothing, when
+# it keeps them all.
+#   desc_rule_broken <description> <formula name>
+desc_rule_broken() {
+  local desc="$1" lower="${1,,}" name="${2//-/}" first="" pattern="" i
+  local -a words=()
+  read -r -a words <<<"$desc" || true
+  [ "${#words[@]}" -eq 0 ] || first=${words[0]}
+  # name.delete("-").chars.join('[\s\-]?'), matched case-insensitively and
+  # followed by a word boundary.
+  name=${name,,}
+  for ((i = 0; i < ${#name}; i++)); do
+    pattern+="${pattern:+[[:space:]-]?}${name:i:1}"
+  done
+  local command_line='command ?line' article='^(the|an?)[[:space:]]'
+  local starts_with_name="^${pattern}([^[:alnum:]_]|$)"
+  if [[ "$desc" =~ ^[[:space:]] ]]; then
+    echo "it must not start with whitespace"
+  elif [[ "$desc" =~ [[:space:]]$ ]]; then
+    echo "it must not end with whitespace"
+  elif [[ "$lower" =~ $command_line ]]; then
+    echo "it must spell \"${BASH_REMATCH[0]}\" as \"command-line\""
+  elif [[ "$lower" =~ $article ]]; then
+    echo "it must not start with an article (A, An, The)"
+  elif [[ " $BREW_DESC_LOWERCASE_WORDS " != *" $first "* && "$desc" =~ ^[a-z] ]]; then
+    echo "it must start with a capital letter, unless its first word is one of ${BREW_DESC_LOWERCASE_WORDS}"
+  elif [[ "$lower" =~ $starts_with_name ]]; then
+    echo "it must not start with the formula name, ${2}"
+  elif [[ "$desc" == *. && "$desc" != *etc. ]]; then
+    echo "it must not end with a full stop, unless it ends with etc."
+  elif [ "${#desc}" -gt "$BREW_DESC_MAX" ]; then
+    echo "it must be at most ${BREW_DESC_MAX} characters, and is ${#desc}"
+  else
+    return 1
+  fi
+}
+
+# Prints what follows `license` in a formula for whitespace-separated SPDX
+# identifiers, several meaning any of them: "MIT", or any_of: ["MIT", "0BSD"].
+#   license_value <license>
+license_value() {
+  local -a words=()
+  # `read -d ''` takes the whole string, newlines included.
+  read -r -d '' -a words <<<"$1" || true
+  if [ "${#words[@]}" -eq 1 ]; then
+    printf '"%s"' "${words[0]}"
+  else
+    printf 'any_of: [%s]' "$(quoted_words "${words[@]}")"
+  fi
+}
+
 # A non-empty, duplicate-free list of release targets.
 is_target_list() {
   local target seen=" "
@@ -296,13 +357,7 @@ FORMULA
   [ -z "$one" ] || printf '  url "%s/%s"\n' "$base" "$(expand_asset "$pattern" "$name" "$version" "$one")"
   printf '  version "%s"\n' "$version"
   [ -z "$one" ] || printf '  sha256 "%s"\n' "$(checksum_for "$one" "$checksums")"
-  read -r -d '' -a words <<<"$license" || true
-  if [ "${#words[@]}" -eq 1 ]; then
-    printf '  license "%s"\n' "${words[0]}"
-  else
-    printf '  license any_of: [%s]\n' "$(quoted_words "${words[@]}")"
-  fi
-  echo
+  printf '  license %s\n\n' "$(license_value "$license")"
   if [ -n "$one" ]; then
     cat <<FORMULA
   # Homebrew loads each formula for every OS and architecture when it taps

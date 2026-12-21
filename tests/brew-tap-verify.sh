@@ -2,22 +2,25 @@
 # Checks what the brew-tap action rendered for the fixture package, against
 # literals written here and not read back from the action or the fixtures'
 # checksum files. Used by tests/brew-tap.sh and by the CI self-test.
-#   brew-tap-verify.sh <generated|template|arm|template-arm|all-targets|linux>
-#     <directory>
+#   brew-tap-verify.sh <generated|template|arm|template-arm|all-targets|linux|
+#     cargo> <directory>
 # <directory> is the action's `directory` output. "generated" expects the
 # formula the self-test's inputs make for both macOS targets; "template"
 # expects the fixture template's; "arm" and "template-arm" the same two for
 # aarch64-apple-darwin alone, from the template-arm fixture for the second;
 # "all-targets" expects one for all four targets, whether generated or from the
-# all-targets template; "linux" one for the Linux targets only.
+# all-targets template; "linux" one for the Linux targets only. "cargo" expects
+# what "arm" does, from a formula generated with no metadata input at all, with
+# the description, homepage and license of the workspace fixture crate in
+# tests/fixtures/crate-metadata.
 set -euo pipefail
 
-mode=${1:?usage: brew-tap-verify.sh <generated|template|arm|template-arm|all-targets|linux> <directory>}
+mode=${1:?usage: brew-tap-verify.sh <generated|template|arm|template-arm|all-targets|linux|cargo> <directory>}
 dir=${2:?}
 case "$mode" in
-  generated | template | arm | template-arm | all-targets | linux) ;;
+  generated | template | arm | template-arm | all-targets | linux | cargo) ;;
   *)
-    echo "mode must be generated, template, arm, template-arm, all-targets or linux, got '${mode}'"
+    echo "mode must be generated, template, arm, template-arm, all-targets, linux or cargo, got '${mode}'"
     exit 2
     ;;
 esac
@@ -79,7 +82,7 @@ case "$mode" in
       lacks_text "$formula" '--completions'
     fi
     ;;
-  arm | template-arm)
+  arm | template-arm | cargo)
     # The one url, version and sha256 in the header, in brew style's order, with
     # no CPU or OS branch around them.
     url="  url \"$base/fixtool-v1.0.0-aarch64-apple-darwin.tar.gz\""
@@ -87,7 +90,14 @@ case "$mode" in
     [ "$(grep -xF -A2 -- "$url" "$formula")" = "$url
   version \"1.0.0\"
   sha256 \"$sum_aarch64_darwin\"" ] || fail "the url, version and sha256 are not one block in that order"
-    has "$formula" '  license "MIT"'
+    if [ "$mode" = cargo ]; then
+      has "$formula" '  desc "Fixture tool for the brew-tap action, from Cargo"'
+      has "$formula" '  homepage "https://www.kryptic.sh/projects/fixtool/"'
+      has "$formula" '  license any_of: ["MIT", "Apache-2.0"]'
+    else
+      has "$formula" '  desc "Fixture tool for the brew-tap action"'
+      has "$formula" '  license "MIT"'
+    fi
     has "$formula" '  depends_on arch: :arm64'
     has "$formula" '  depends_on :macos'
     [ "$(grep -A1 -xF '  depends_on arch: :arm64' "$formula" | tail -n 1)" = '  depends_on :macos' ] ||
@@ -98,8 +108,7 @@ case "$mode" in
     if grep -qE '^[[:space:]]*(else|on_macos)' "$formula"; then fail "the formula has a branch"; fi
     [ "$(grep -c 'url "' "$formula")" -eq 1 ] || fail "the formula does not have exactly one url"
     has "$formula" '    bin.install "fixtool"'
-    has "$formula" '  desc "Fixture tool for the brew-tap action"'
-    if [ "$mode" = arm ]; then
+    if [ "$mode" != template-arm ]; then
       has "$formula" '    bin.install "fixtool-extra"'
       has "$formula" '    generate_completions_from_executable(bin/"fixtool", "--completions")'
       has "$formula" '    (man1/"fixtool.1").write Utils.safe_popen_read(bin/"fixtool", "--man")'

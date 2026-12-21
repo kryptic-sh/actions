@@ -2,20 +2,26 @@
 # Renders the Scoop manifest for a release's Windows zips and checks it against
 # the release. Pushes nothing: push.sh does that.
 #
-# Inputs arrive through the environment (set by action.yml):
+# Inputs arrive through the environment (set by action.yml). An empty
+# metadata input takes the Cargo package's value (lib/crate-metadata.sh):
 #   INPUT_NAME         upstream name, as the release assets are named, and the
 #                      manifest's name. Empty is the repository's name
+#   INPUT_PACKAGE      the Cargo package to read; empty is the name
+#   INPUT_WORKING_DIRECTORY  where `cargo metadata` runs; empty is "."
 #   INPUT_VERSION      manifest version; empty takes it from INPUT_TAG
 #   INPUT_TAG          the release tag, "vX.Y.Z"
-#   INPUT_DESCRIPTION  one-line description (generated manifest)
-#   INPUT_HOMEPAGE     homepage; empty is the repository's URL
-#   INPUT_LICENSE      whitespace-separated SPDX identifiers (generated);
-#                      several mean any of them
+#   INPUT_DESCRIPTION  one-line description
+#   INPUT_HOMEPAGE     homepage; empty is Cargo's homepage, else its
+#                      repository, else the repository's URL
+#   INPUT_LICENSE      whitespace-separated SPDX identifiers, several meaning
+#                      any of them; empty is Cargo's license, split at OR
 #   INPUT_BINARIES     whitespace-separated binaries in the zip, without
-#                      ".exe"; empty is the manifest name
+#                      ".exe"; empty is Cargo's bin targets, else the name
 #   INPUT_DEPENDS      whitespace-separated Scoop dependencies, `name` or
-#                      `bucket/name`; may be empty
-#   INPUT_NOTES        one line shown after installing; may be empty
+#                      `bucket/name`; empty is Cargo's
+#                      [package.metadata.kryptic.scoop] depends, else none
+#   INPUT_NOTES        one line shown after installing; empty is Cargo's
+#                      [package.metadata.kryptic.scoop] notes, else none
 #   INPUT_ASSET        release asset name with {NAME}, {VERSION} and {TARGET}
 #   INPUT_TARGETS      whitespace-separated release targets the manifest
 #                      downloads: x86_64-pc-windows-msvc (64bit) and
@@ -35,6 +41,8 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=lib.sh
 source "$here/lib.sh"
+# shellcheck source=../lib/crate-metadata.sh
+source "$here/../lib/crate-metadata.sh"
 
 fail() {
   echo "::error::$*"
@@ -42,6 +50,8 @@ fail() {
 }
 
 name=${INPUT_NAME:-}
+package=${INPUT_PACKAGE:-}
+working_directory=${INPUT_WORKING_DIRECTORY:-.}
 tag=${INPUT_TAG:-}
 version=${INPUT_VERSION:-}
 description=${INPUT_DESCRIPTION:-}
@@ -88,28 +98,45 @@ if [ "$dry_run" = false ] && [ "$version" != "${tag#v}" ]; then
   fail "version '${version}' is not the tag '${tag}' without its 'v'"
 fi
 
-if [ -z "$template" ]; then
-  [ -n "$homepage" ] || homepage="https://github.com/${repository}"
+[ -z "$template" ] || [ -f "$template" ] || fail "template '${template}' does not exist"
+
+# What no input gives comes from the package's Cargo.toml: each value a
+# generated manifest uses, and each a template holds the placeholder of.
+load_crate_metadata "${package:-$name}" "$working_directory" || exit 1
+check_crate_version "$tag" "$dry_run" || exit 1
+# uses <PLACEHOLDER>: success when the manifest will hold that value.
+uses() { [ -z "$template" ] || template_uses "$template" "$1"; }
+if uses DESCRIPTION; then
+  from_crate description description "$CRATE_DESCRIPTION" description || exit 1
   is_manifest_text "$description" ||
-    fail "description is empty or has a control character in it"
+    fail "description has a control character in it"
+fi
+if uses HOMEPAGE; then
+  [ -n "$homepage" ] || homepage=${CRATE_HOMEPAGE:-https://github.com/${repository}}
   is_manifest_text "$homepage" ||
     fail "homepage has a control character in it"
-  [ -z "$notes" ] || is_manifest_text "$notes" ||
-    fail "notes has a control character in it (it is one line)"
-  [ -n "$license" ] || fail "license is empty (needed unless template is set)"
-  [ -n "$binaries" ] || binaries=$name
+fi
+if uses LICENSE; then
+  resolve_license license || exit 1
   # Unquoted on purpose: whitespace-separated lists.
   for word in $license; do
     is_license_id "$word" || fail "license '${word}' is not an SPDX identifier"
   done
+fi
+
+if [ -z "$template" ]; then
+  [ -n "$binaries" ] || binaries=${CRATE_BINARIES:-$name}
+  [ -n "$depends" ] || depends=$CRATE_SCOOP_DEPENDS
+  [ -n "$notes" ] || notes=$CRATE_SCOOP_NOTES
+  [ -z "$notes" ] || is_manifest_text "$notes" ||
+    fail "notes has a control character in it (it is one line)"
+  # Unquoted on purpose: whitespace-separated lists.
   for word in $binaries; do
     is_word "$word" || fail "'${word}' is not a valid binary name"
   done
   for word in $depends; do
     is_dependency "$word" || fail "'${word}' is not a valid dependency (name or bucket/name)"
   done
-elif [ ! -f "$template" ]; then
-  fail "template '${template}' does not exist"
 fi
 command -v jq >/dev/null || fail "jq is not installed; it renders and checks the manifest"
 
@@ -152,11 +179,22 @@ if [ -n "$template" ]; then
     grep -qF "{$(placeholder_of "$target")}" -- "$template" ||
       fail "template ${template} has no {$(placeholder_of "$target")}, but targets lists ${target}"
   done
-  render_template "$template" "$version" "$checksums" >"$manifest"
+  render_template "$template" "$version" "$checksums" >"$scratch/versioned"
+  # Escaped for the JSON string the template writes the value in.
+  fill_placeholders "$scratch/versioned" NAME="$name" \
+    DESCRIPTION="$(json_string_body "$description")" \
+    LICENSE="$(json_string_body "${license// /|}")" \
+    HOMEPAGE="$(json_string_body "$homepage")" >"$manifest"
+  # What the template leaves unfilled, with the metadata placeholders blanked:
+  # a value holding a {PLACEHOLDER} is the caller's text, not the template's.
+  fill_placeholders "$scratch/versioned" NAME= DESCRIPTION= LICENSE= HOMEPAGE= >"$scratch/template-left"
 else
   render_generated "$name" "$version" "$description" "$homepage" "$license" \
     "$binaries" "$depends" "$notes" "$repository" "$asset_pattern" \
     "$targets" "$checksums" >"$manifest"
+  # jq writes a generated manifest from values alone: it has no template to
+  # leave a placeholder unfilled.
+  : >"$scratch/template-left"
 fi
 echo "::group::${name}.json"
 cat "$manifest"
@@ -164,9 +202,9 @@ echo "::endgroup::"
 
 # What the bucket serves is the rendered file, so check it against the release,
 # whichever way it was made.
-if ! unfilled=$(unfilled_placeholders "$manifest"); then
+if ! unfilled=$(unfilled_placeholders "$scratch/template-left"); then
   echo "$unfilled"
-  fail "unfilled placeholder in the manifest; only {VERSION} and {SHA256_<ARCH>_WINDOWS} for each of targets (${targets}) are filled"
+  fail "unfilled placeholder in ${template}; only {VERSION}, {SHA256_<ARCH>_WINDOWS} for each of targets (${targets}), {NAME}, {DESCRIPTION}, {LICENSE} and {HOMEPAGE} are filled"
 fi
 jq -e . "$manifest" >/dev/null 2>"$scratch/jq.err" ||
   fail "the manifest is not valid JSON: $(head -n 1 "$scratch/jq.err")"

@@ -17,10 +17,23 @@ inputs:
       Default is the repository's name.
     required: false
     default: ''
+  package:
+    description: >-
+      The Cargo package whose metadata fills what no input gives: a member of
+      the workspace in working-directory. Default is the name input.
+    required: false
+    default: ''
+  working-directory:
+    description: >-
+      Directory `cargo metadata` runs in, a directory of the workspace that
+      holds the package.
+    required: false
+    default: '.'
   version:
     description: >-
       Formula version, digits and letters with . _ and + (no hyphen). Default is
-      the tag without its v. A real run requires it to match the tag.
+      the tag without its v. A real run requires it to match the tag, and the
+      package's Cargo version to be the tag without its v.
     required: false
     default: ''
   tag:
@@ -28,35 +41,43 @@ inputs:
     required: false
     default: ${{ github.ref_name }}
   description:
-    description: One-line description. Required unless template is set.
+    description: >-
+      One-line description, following Homebrew's rules for `desc`. Default is
+      the package's `[package.metadata.kryptic.brew]` description, else its
+      Cargo description.
     required: false
     default: ''
   homepage:
-    description: Formula homepage. Default is the repository's URL.
+    description: >-
+      Formula homepage. Default is the package's Cargo homepage, else its
+      repository, else the repository's URL.
     required: false
     default: ''
   license:
     description: >-
-      Whitespace-separated SPDX identifiers; several mean any of them. Required
-      unless template is set.
+      Whitespace-separated SPDX identifiers; several mean any of them. Default
+      is the package's Cargo license, its OR alternatives.
     required: false
     default: ''
   binaries:
     description: >-
       Whitespace-separated binaries in the tarball to install in bin. Default is
-      the formula name.
+      the package's bin targets, else the formula name.
     required: false
     default: ''
   completions:
     description: >-
-      Install bash, zsh and fish completions from `<name> --completions
-      <shell>`.
+      'true' installs bash, zsh and fish completions from `<name> --completions
+      <shell>`. Default is the package's `[package.metadata.kryptic]`
+      completions, else false.
     required: false
-    default: 'false'
+    default: ''
   man:
-    description: Install the man page from `<name> --man`.
+    description: >-
+      'true' installs the man page from `<name> --man`. Default is the
+      package's `[package.metadata.kryptic]` man, else false.
     required: false
-    default: 'false'
+    default: ''
   asset:
     description: >-
       Release asset name, with {NAME}, {VERSION} and {TARGET} filled in, one
@@ -77,7 +98,9 @@ inputs:
       Path of a repo's formula template, used instead of generating a formula.
       {VERSION} and a {SHA256_AARCH64_DARWIN}, {SHA256_X86_64_DARWIN},
       {SHA256_AARCH64_LINUX} or {SHA256_X86_64_LINUX} for each of targets are
-      filled in; any other {PLACEHOLDER} fails the action.
+      filled in, and {NAME}, {DESCRIPTION}, {LICENSE} and {HOMEPAGE} from the
+      same values a generated formula uses; any other {PLACEHOLDER} fails the
+      action.
     required: false
     default: ''
   dry-run:
@@ -116,6 +139,8 @@ runs:
       shell: bash
       env:
         INPUT_NAME: ${{ inputs.name }}
+        INPUT_PACKAGE: ${{ inputs.package }}
+        INPUT_WORKING_DIRECTORY: ${{ inputs.working-directory }}
         INPUT_VERSION: ${{ inputs.version }}
         INPUT_TAG: ${{ inputs.tag }}
         INPUT_DESCRIPTION: ${{ inputs.description }}

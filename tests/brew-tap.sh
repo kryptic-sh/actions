@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
 # Tests brew-tap: its helpers, the generated formula against tmxr's own
-# template, every refusal, real runs of the build on generated and template
-# formulas for macOS, Linux and both, and the push against a local bare
-# repository standing in for the tap. The release's .sha256 files come from a
-# local server, and `brew` is a shim that records how it was called: the real
-# `brew style` runs in the CI self-test.
-# Needs python3, curl and git.
+# template, every refusal, the metadata read from the fixture crates in
+# tests/fixtures/crate-metadata, real runs of the build on generated and
+# template formulas for macOS, Linux and both and on one generated from Cargo
+# alone, and the push against a local bare repository standing in for the tap.
+# The release's .sha256 files come from a local server, and `brew` is a shim
+# that records how it was called: the real `brew style` runs in the CI
+# self-test.
+# Needs python3, curl, git, cargo and jq.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 action="$root/brew-tap"
 fixtures="$root/tests/fixtures/brew-tap"
+crates="$root/tests/fixtures/crate-metadata"
 scratch=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/brew-tap-test.XXXXXX")
 server_pid=""
 cleanup() {
@@ -305,7 +308,8 @@ chmod +x "$scratch/bin/brew"
 run_build() {
   : >"$scratch/outputs"
   (cd "$scratch/cwd" && env PATH="$scratch/bin:$PATH" RUNNER_TEMP="$scratch/runner" \
-    INPUT_NAME=fixtool INPUT_TAG=v1.0.0 INPUT_DESCRIPTION="Fixture tool for the brew-tap action" \
+    INPUT_NAME=fixtool INPUT_WORKING_DIRECTORY="$crates/single" INPUT_TAG=v1.0.0 \
+    INPUT_DESCRIPTION="Fixture tool for the brew-tap action" \
     INPUT_LICENSE=MIT INPUT_ASSET='{NAME}-v{VERSION}-{TARGET}.tar.gz' INPUT_DRY_RUN=true \
     INPUT_TARGETS="$mac_targets" GITHUB_REPOSITORY=kryptic-sh/actions \
     BREW_TAP_TEST_BASE_URL="http://127.0.0.1:${port}" BREW_TAP_TEST_BREW="$scratch/bin/brew" \
@@ -348,11 +352,68 @@ expect_fail "version that is not the tag's" "is not the tag 'v1.0.0'" INPUT_DRY_
 expect_fail "hyphenated tag" "is not a formula version" INPUT_TAG=v1.0.0-rc1
 expect_fail "dry run with no tag and no version" "set version" INPUT_TAG=main
 expect_fail "missing template" "template '$scratch/nope.rb.in' does not exist" INPUT_TEMPLATE="$scratch/nope.rb.in"
-expect_fail "empty description" "description is empty or has" INPUT_DESCRIPTION=
-expect_fail "description with a dollar" "description is empty or has" $'INPUT_DESCRIPTION=a $(b)'
-expect_fail "description with an interpolation" "description is empty or has" 'INPUT_DESCRIPTION=a #{b}'
-expect_fail "homepage with a quote" "homepage is empty or has" 'INPUT_HOMEPAGE=https://x.invalid/"y'
-expect_fail "empty license" "license is empty" INPUT_LICENSE=
+# The bare fixture crate has no description, authors or license.
+bare=("INPUT_WORKING_DIRECTORY=$crates/workspace" INPUT_PACKAGE=bare)
+expect_fail "no description in the input or Cargo" \
+  "description is not set: pass the description input, or add \`description\` to bare's Cargo.toml" \
+  "${bare[@]}" INPUT_DESCRIPTION=
+expect_fail "description with a dollar" "description has a quote" $'INPUT_DESCRIPTION=A $(b)'
+expect_fail "description with an interpolation" "description has a quote" 'INPUT_DESCRIPTION=A #{b}'
+# Homebrew's rules for desc, each named, in desc_helper.rb's order.
+desc_rule() { expect_fail "a description that $1" "breaks Homebrew's rules for desc: $2" "INPUT_DESCRIPTION=$3"; }
+desc_rule "starts with a space" "it must not start with whitespace" " Fixture tool"
+desc_rule "ends with a space" "it must not end with whitespace" "Fixture tool "
+desc_rule "says command line" 'it must spell "command line" as "command-line"' "Fixture command line tool"
+desc_rule "says commandline" 'it must spell "commandline" as "command-line"' "Commandline fixture"
+desc_rule "starts with A" "it must not start with an article (A, An, The)" "A fixture tool"
+desc_rule "starts with An" "it must not start with an article" "An odd tool"
+desc_rule "starts with The" "it must not start with an article" "The fixture tool"
+desc_rule "starts lower-case" "it must start with a capital letter" "fixture tool"
+desc_rule "starts with a lower-case word Homebrew does not list" "it must start with a capital letter" "macos tool"
+desc_rule "starts with the formula's name" "it must not start with the formula name, fixtool" "Fixtool does things"
+desc_rule "is the formula's name" "it must not start with the formula name" "Fixtool"
+desc_rule "starts with the name and a hyphen" "it must not start with the formula name" "Fixtool-style tool"
+desc_rule "spells the name with a space in it" "it must not start with the formula name" "Fix tool kit"
+desc_rule "ends with a full stop" "it must not end with a full stop" "Fixture tool."
+desc_rule "is too long" "it must be at most 80 characters, and is 81" "F$(printf 'x%.0s' $(seq 80))"
+# A hyphenated formula name matches with or without its hyphens, or with spaces.
+for desc in "Foo-bar tool" "Foobar tool" "Foo bar tool" "FOO-BAR" "Fo-ob ar tool"; do
+  [ "$(desc_rule_broken "$desc" foo-bar)" = "it must not start with the formula name, foo-bar" ] ||
+    fail "'${desc}' was not refused as starting with foo-bar"
+done
+echo "ok: a hyphenated formula name is found in each spelling"
+# What Homebrew allows: a word that only begins with an article or the name,
+# a listed lower-case first word, "etc." at the end, command-line, and exactly
+# the longest length.
+for desc in "Another tool" "Theming tool" "Fixtools for fixtures" "F$(printf 'x%.0s' $(seq 79))" \
+  "Tool for macOS" "macOS menu bar tool" "iOS simulator helper" "iPhone backup tool" \
+  "Tools for files, folders, etc." "Fixture command-line tool"; do
+  desc_rule_broken "$desc" fixtool >/dev/null && fail "'${desc}' was refused"
+done
+desc_rule_broken "Foobarbaz tool" foo-bar >/dev/null && fail "'Foobarbaz tool' was refused for foo-bar"
+echo "ok: descriptions Homebrew allows pass"
+expect_fail "homepage with a quote" "homepage has a quote" 'INPUT_HOMEPAGE=https://x.invalid/"y'
+expect_fail "no license in the input or Cargo" \
+  "license is not set: pass the license input, or add \`license\` to bare's Cargo.toml" \
+  "${bare[@]}" INPUT_LICENSE=
+expect_fail "a license file and no license" "has only \`license-file\`" \
+  "INPUT_WORKING_DIRECTORY=$crates/workspace" INPUT_PACKAGE=license-file INPUT_LICENSE=
+expect_fail "a package that is not in the workspace" "package 'nope' is not a member of the workspace" \
+  INPUT_PACKAGE=nope
+expect_fail "a real run whose Cargo version is not the tag's" \
+  "fixtool's Cargo.toml has version '1.0.0', not the tag 'v2.0.0' without its 'v'" \
+  INPUT_DRY_RUN=false INPUT_TAG=v2.0.0
+# A dry run on another release warns and goes on, to the checksum v2.0.0 lacks.
+expect_fail "a dry run whose Cargo version is not the tag's" \
+  "::warning::fixtool's Cargo.toml has version '1.0.0', not the tag 'v2.0.0'" INPUT_TAG=v2.0.0
+grep -qF "does not start with a SHA-256" "$out" || fail "the dry run stopped at the version, not the checksum"
+# A template needs only the values it holds.
+expect_fail "a template with a description placeholder, and no description" "description is not set" \
+  "${bare[@]}" INPUT_DESCRIPTION= INPUT_TARGETS=aarch64-apple-darwin \
+  INPUT_TEMPLATE="$fixtures/template-metadata/fixtool.rb.in"
+expect_fail "a template's description that breaks Homebrew's rules" "breaks Homebrew's rules for desc" \
+  INPUT_DESCRIPTION="the fixture" INPUT_TARGETS=aarch64-apple-darwin \
+  INPUT_TEMPLATE="$fixtures/template-metadata/fixtool.rb.in"
 expect_fail "bad license" "is not an SPDX identifier" "INPUT_LICENSE=MIT'x"
 expect_fail "binary with a slash" "not a valid binary name" INPUT_BINARIES=../x
 expect_fail "completions without the named binary" "binaries does not install it" \
@@ -418,14 +479,20 @@ grep -qF "Downloading http://127.0.0.1:${port}/fixtool-v1.0.0-aarch64-apple-darw
   fail "no download of the aarch64 checksum was logged"
 grep -qE '(^|[^-])curl [^|]*-fsSL' "$action/build.sh" || fail "build.sh does not download with curl -fsSL"
 if grep -E '(^|[^-a-z])curl ' "$action/build.sh" | grep -vq -- '-fsSL'; then fail "build.sh has a curl without -fsSL"; fi
+# A template needs only the values it holds: the bare crate's missing
+# description and license do not matter to one without their placeholders.
+run_build "${bare[@]}" INPUT_DESCRIPTION= INPUT_LICENSE= INPUT_TEMPLATE="$fixtures/template/fixtool.rb.in" ||
+  fail "a template without the missing values' placeholders"
+echo "ok: a template without the missing values' placeholders"
 
 # --- successful builds, each checked against literals ---
 # The action's default targets, read from action.yml, as a caller who passes
 # none gets them.
 default_targets=$(awk '/^  targets:$/ { t = 1 } t && /^    default:/ { sub(/^    default: */, ""); print; exit }' "$action/action.yml")
 check_eq "targets defaults to Apple Silicon macOS alone" "$default_targets" aarch64-apple-darwin
+has_line() { grep -qxF -- "$2" "$1" || fail "$(basename "$1") lacks the line: $2"; }
 # build_mode <generated|template|arm|template-arm|all-targets|all-targets-lines|
-#   template-all|linux>
+#   template-all|linux|cargo|template-cargo|template-inputs>
 build_mode() {
   local mode="$1" verify="$1"
   rm -rf "$scratch/runner" && mkdir "$scratch/runner"
@@ -462,10 +529,47 @@ build_mode() {
     linux)
       run_build "INPUT_TARGETS=$linux_targets" INPUT_BINARIES="fixtool" || fail "${mode} build"
       ;;
+    cargo)
+      # No metadata input at all, and the default targets: everything from the
+      # workspace fixture crate.
+      run_build "INPUT_TARGETS=$default_targets" "INPUT_WORKING_DIRECTORY=$crates/workspace" \
+        INPUT_DESCRIPTION= INPUT_LICENSE= || fail "${mode} build"
+      ;;
+    template-cargo | template-inputs)
+      if [ "$mode" = template-cargo ]; then
+        run_build "INPUT_TARGETS=$default_targets" "INPUT_WORKING_DIRECTORY=$crates/workspace" \
+          INPUT_DESCRIPTION= INPUT_LICENSE= INPUT_TEMPLATE="$fixtures/template-metadata/fixtool.rb.in" ||
+          fail "${mode} build"
+      else
+        # The single crate's license is MIT: the inputs win over it, as given.
+        # A placeholder in a value is the caller's text, not an unfilled one.
+        run_build "INPUT_TARGETS=$default_targets" "INPUT_LICENSE=0BSD MIT" \
+          "INPUT_DESCRIPTION=Fixture tool {HOMEPAGE} {OTHER}" \
+          INPUT_HOMEPAGE=https://x.invalid/ INPUT_TEMPLATE="$fixtures/template-metadata/fixtool.rb.in" ||
+          fail "${mode} build"
+      fi
+      verify=""
+      formula="$scratch/runner/brew-tap-out/fixtool/Formula/fixtool.rb"
+      if [ "$mode" = template-cargo ]; then
+        has_line "$formula" '  desc "Fixture tool for the brew-tap action, from Cargo"'
+        has_line "$formula" '  homepage "https://www.kryptic.sh/projects/fixtool/"'
+        has_line "$formula" '  license any_of: ["MIT", "Apache-2.0"]'
+      else
+        has_line "$formula" '  desc "Fixture tool {HOMEPAGE} {OTHER}"'
+        has_line "$formula" '  homepage "https://x.invalid/"'
+        has_line "$formula" '  license any_of: ["0BSD", "MIT"]'
+      fi
+      has_line "$formula" '    bin.install "fixtool"'
+      has_line "$formula" '    assert_match version.to_s, shell_output("#{bin}/fixtool --version")'
+      ;;
   esac
   directory=$(sed -n 's/^directory=//p' "$scratch/outputs")
   [ "$directory" = "$scratch/runner/brew-tap-out/fixtool" ] || fail "${mode}: directory output is '${directory}'"
-  "$root/tests/brew-tap-verify.sh" "$verify" "$directory" >"$out" 2>&1 || fail "${mode}: rendered files"
+  if [ -n "$verify" ]; then
+    "$root/tests/brew-tap-verify.sh" "$verify" "$directory" >"$out" 2>&1 || fail "${mode}: rendered files"
+  else
+    echo "checked the ${mode} formula's metadata lines" >"$out"
+  fi
   grep -qxF "formula=$directory/Formula/fixtool.rb" "$scratch/outputs" || fail "${mode}: formula output"
   grep -qxF "name=fixtool" "$scratch/outputs" || fail "${mode}: name output"
   grep -qxF "version=1.0.0" "$scratch/outputs" || fail "${mode}: version output"
@@ -485,6 +589,9 @@ build_mode all-targets
 build_mode all-targets-lines
 build_mode template-all
 build_mode linux
+build_mode cargo
+build_mode template-cargo
+build_mode template-inputs
 rm "$scratch/brew-calls"
 
 # --- the push, against a local bare repository ---

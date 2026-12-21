@@ -2,20 +2,23 @@
 # Checks what the scoop-bucket action rendered for the fixture package, against
 # literals written here and not read back from the action or the fixtures'
 # checksum files. Used by tests/scoop-bucket.sh and by the CI self-test.
-#   scoop-bucket-verify.sh <generated|template|all-targets|template-all|arm64> <directory>
+#   scoop-bucket-verify.sh <generated|template|all-targets|template-all|arm64|
+#     cargo> <directory>
 # <directory> is the action's `directory` output. "generated" expects the
 # manifest the self-test's inputs make for the x86_64 target and "template"
 # the fixture template's, which adds a `shortcuts` entry the inputs cannot
 # make; "all-targets" and "template-all" are the same for both targets, and
-# "arm64" is the generated one for the aarch64 target alone.
+# "arm64" is the generated one for the aarch64 target alone. "cargo" is the
+# generated one for the x86_64 target with no metadata input at all, from the
+# workspace fixture crate in tests/fixtures/crate-metadata.
 set -euo pipefail
 
-mode=${1:?usage: scoop-bucket-verify.sh <generated|template|all-targets|template-all|arm64> <directory>}
+mode=${1:?usage: scoop-bucket-verify.sh <generated|template|all-targets|template-all|arm64|cargo> <directory>}
 dir=${2:?}
 case "$mode" in
-  generated | template | all-targets | template-all | arm64) ;;
+  generated | template | all-targets | template-all | arm64 | cargo) ;;
   *)
-    echo "mode must be generated, template, all-targets, template-all or arm64, got '${mode}'"
+    echo "mode must be generated, template, all-targets, template-all, arm64 or cargo, got '${mode}'"
     exit 2
     ;;
 esac
@@ -48,8 +51,17 @@ arm_arch="\"arm64\": {\"url\": \"$base/v1.0.0/$arm_zip\", \"hash\": \"$sum_aarch
 x64_update="\"64bit\": {\"url\": \"$base/v\$version/$x64_auto\"}"
 arm_update="\"arm64\": {\"url\": \"$base/v\$version/$arm_auto\"}"
 license=MIT
+description="Fixture tool for the scoop-bucket action"
+homepage=https://github.com/kryptic-sh/actions
 shortcuts=false
 case "$mode" in
+  cargo)
+    architecture="$x64_arch"
+    update="$x64_update"
+    license='MIT|Apache-2.0'
+    description="Fixture tool for the kryptic-sh actions, read from Cargo"
+    homepage=https://www.kryptic.sh/projects/fixtool/
+    ;;
   generated | template)
     architecture="$x64_arch"
     update="$x64_update"
@@ -69,11 +81,12 @@ case "$mode" in
 esac
 
 expected=$(jq -n -S --arg notes "$notes" --arg license "$license" --argjson shortcuts "$shortcuts" \
+  --arg description "$description" --arg homepage "$homepage" \
   --argjson architecture "{$architecture}" --argjson update "{$update}" --arg hash_url '$url.sha256' '
   {
     version: "1.0.0",
-    description: "Fixture tool for the scoop-bucket action",
-    homepage: "https://github.com/kryptic-sh/actions",
+    description: $description,
+    homepage: $homepage,
     license: $license,
     architecture: $architecture,
     depends: "nerd-fonts/Hack-NF",
@@ -94,7 +107,7 @@ case "$mode" in
     ;;
 esac
 case "$mode" in
-  generated | all-targets | arm64)
+  generated | all-targets | arm64 | cargo)
     [ "$(jq -c 'keys_unsorted' "$manifest")" = '["version","description","homepage","license","architecture","depends","bin","notes","checkver","autoupdate"]' ] ||
       fail "the generated manifest's keys are not in the fixed order"
     ;;

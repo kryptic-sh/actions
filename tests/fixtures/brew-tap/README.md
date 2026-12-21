@@ -20,6 +20,9 @@ Fixtures for the brew-tap action and `tests/brew-tap.sh`.
   putting the one url inside `if Hardware::CPU.arm?` (with no `else`) and inside
   `on_macos`, which leaves some machine Homebrew loads the formula on without a
   URL.
+- `template-metadata/` is a template for `aarch64-apple-darwin` alone holding
+  the metadata placeholders, `{NAME}`, `{DESCRIPTION}`, `{LICENSE}` and
+  `{HOMEPAGE}`.
 - `template-bad/`, `template-stale/`, `template-noversion/`, `template-nosum/`,
   `template-wrongurl/`, `template-badclass/`, `template-extraurl/`,
   `template-noplaceholder/`, `template-swapped/` and `template-style/` are

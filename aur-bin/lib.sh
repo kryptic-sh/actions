@@ -158,6 +158,28 @@ PKGBUILD
   echo "}"
 }
 
+# Prints the AUR repository's LICENSE: the 0BSD license, which Arch's RFC 40
+# puts AUR package sources (the PKGBUILD and the files beside it) under, with
+# <holder> as the copyright holder. The package's own license is the one in
+# its tarball, installed under /usr/share/licenses.
+#   render_aur_license <holder>
+render_aur_license() {
+  printf 'Copyright (c) %s\n' "$1"
+  cat <<'LICENSE'
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+LICENSE
+}
+
 # Prints a repo's PKGBUILD-bin.in with {VERSION} and a {SHA256_<ARCH>} for each
 # architecture filled in. A placeholder for an architecture not listed stays,
 # for unfilled_placeholders to find.

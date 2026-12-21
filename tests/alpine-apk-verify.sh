@@ -1,21 +1,23 @@
 #!/usr/bin/env bash
 # Installs a built fixture .apk into a fresh Alpine container and checks what
 # it put on disk. Used by tests/alpine-apk.sh and by the CI self-test.
-#   alpine-apk-verify.sh <image> <apk> <generated|template>
+#   alpine-apk-verify.sh <image> <apk> <generated|template|cargo>
 # "generated" expects the files the self-test's generated APKBUILD installs
 # (both binaries, completions for three shells, a man page, and its tzdata
 # dependency pulled in); "template" expects
 # the fixture template's (both binaries, a bash completion, its install script
-# ran).
+# ran); "cargo" expects what "generated" does, from an APKBUILD generated with
+# no metadata input at all, and the description, homepage and license of the
+# workspace fixture crate in tests/fixtures/crate-metadata.
 set -euo pipefail
 
-image=${1:?usage: alpine-apk-verify.sh <image> <apk> <generated|template>}
+image=${1:?usage: alpine-apk-verify.sh <image> <apk> <generated|template|cargo>}
 apk=${2:?}
 mode=${3:?}
 case "$mode" in
-  generated | template) ;;
+  generated | template | cargo) ;;
   *)
-    echo "mode must be generated or template, got '${mode}'"
+    echo "mode must be generated, template or cargo, got '${mode}'"
     exit 2
     ;;
 esac
@@ -32,7 +34,14 @@ docker run --rm -e MODE="$mode" -v "$apk_dir:/pkg:ro" "$image" sh -eu -c '
   check test -s /usr/share/licenses/fixtool/LICENSE
   check test -s /usr/share/doc/fixtool/README.md
   check test "$(cat /usr/share/bash-completion/completions/fixtool)" = "complete fixtool bash"
-  if [ "$MODE" = generated ]; then
+  if [ "$MODE" = cargo ]; then
+    info=$(apk info -d -w --license fixtool)
+    for want in "Fixture tool for the kryptic-sh actions, read from Cargo" \
+      "https://www.kryptic.sh/projects/fixtool/" "MIT OR Apache-2.0"; do
+      printf "%s\n" "$info" | grep -qxF "$want" || { echo "FAIL: apk info lacks $want"; echo "$info"; exit 1; }
+    done
+  fi
+  if [ "$MODE" != template ]; then
     check test "$(cat /usr/share/zsh/site-functions/_fixtool)" = "complete fixtool zsh"
     check test "$(cat /usr/share/fish/vendor_completions.d/fixtool.fish)" = "complete fixtool fish"
     check test "$(zcat /usr/share/man/man1/fixtool.1.gz | head -1)" = ".TH FIXTOOL 1"

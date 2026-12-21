@@ -17,6 +17,18 @@ inputs:
       `<name>-bin`. Default is the repository's name.
     required: false
     default: ''
+  package:
+    description: >-
+      The Cargo package whose metadata fills what no input gives: a member of
+      the workspace in working-directory. Default is the name input.
+    required: false
+    default: ''
+  working-directory:
+    description: >-
+      Directory `cargo metadata` runs in, a directory of the workspace that
+      holds the package.
+    required: false
+    default: '.'
   version:
     description: >-
       Package version, digits and letters with . _ and + (no hyphen). Default is
@@ -28,50 +40,62 @@ inputs:
     required: false
     default: ${{ github.ref_name }}
   description:
-    description: One-line package description. Required unless template is set.
+    description: >-
+      One-line package description, used as given. Default is the package's
+      Cargo description with ` (binary release)` added.
     required: false
     default: ''
   url:
-    description: Package homepage. Default is the repository's URL.
+    description: >-
+      Package homepage. Default is the package's Cargo homepage, else its
+      repository, else the repository's URL.
     required: false
     default: ''
   license:
     description: >-
-      Whitespace-separated SPDX identifiers (an Arch license array). Required
-      unless template is set.
+      Whitespace-separated SPDX identifiers (an Arch license array). Default is
+      the package's Cargo license, its OR alternatives.
     required: false
     default: ''
   maintainer:
-    description: The `# Maintainer:` header of the generated PKGBUILD.
+    description: >-
+      The `# Maintainer:` header of the generated PKGBUILD, and the copyright
+      holder of the AUR repository's LICENSE. Default is the first of the
+      package's Cargo authors.
     required: false
-    default: kryptic.sh <hello at kryptic dot sh>
+    default: ''
   binaries:
     description: >-
       Whitespace-separated binaries in the tarball to install in /usr/bin.
-      Default is the package name.
+      Default is the package's bin targets, else the name.
     required: false
     default: ''
   depends:
     description: >-
       Whitespace-separated Arch packages needed at run time, each with an
-      optional version constraint (`glibc>=2.39`).
+      optional version constraint (`glibc>=2.39`). Default is the package's
+      `[package.metadata.kryptic.aur]` depends.
     required: false
     default: ''
   optdepends:
     description: >-
-      Optional dependencies, one `package: reason` per line.
+      Optional dependencies, one `package: reason` per line. Default is the
+      package's `[package.metadata.kryptic.aur]` optdepends.
     required: false
     default: ''
   completions:
     description: >-
-      Install bash, zsh and fish completions from `<name> --completions
-      <shell>`.
+      'true' installs bash, zsh and fish completions from `<name> --completions
+      <shell>`. Default is the package's `[package.metadata.kryptic]`
+      completions, else false.
     required: false
-    default: 'false'
+    default: ''
   man:
-    description: Install the man page from `<name> --man`.
+    description: >-
+      'true' installs the man page from `<name> --man`. Default is the
+      package's `[package.metadata.kryptic]` man, else false.
     required: false
-    default: 'false'
+    default: ''
   pkgrel:
     description: >-
       The generated PKGBUILD's pkgrel. A template sets its own.
@@ -95,14 +119,16 @@ inputs:
     description: >-
       Path of a repo's PKGBUILD-bin.in, used instead of generating a PKGBUILD.
       {VERSION} and a {SHA256_X86_64} or {SHA256_AARCH64} for each of arches are
-      filled in; any other {PLACEHOLDER} fails the action.
+      filled in, and {NAME}, {DESCRIPTION}, {LICENSE}, {HOMEPAGE} and
+      {MAINTAINER} from the same values a generated PKGBUILD uses; any other
+      {PLACEHOLDER} fails the action.
     required: false
     default: ''
   files:
     description: >-
       Whitespace-separated files that go beside the PKGBUILD and into the AUR
-      repository: the LICENSE, a .gitignore, an `install=` script the template
-      names.
+      repository: a .gitignore, an `install=` script the template names. Not a
+      LICENSE: the action writes the repository's LICENSE itself.
     required: false
     default: ''
   image:
@@ -153,6 +179,8 @@ runs:
       shell: bash
       env:
         INPUT_NAME: ${{ inputs.name }}
+        INPUT_PACKAGE: ${{ inputs.package }}
+        INPUT_WORKING_DIRECTORY: ${{ inputs.working-directory }}
         INPUT_VERSION: ${{ inputs.version }}
         INPUT_TAG: ${{ inputs.tag }}
         INPUT_DESCRIPTION: ${{ inputs.description }}

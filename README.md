@@ -187,6 +187,88 @@ fails. A dry run skips that check.
 
 There are no outputs.
 
+## Package metadata from Cargo
+
+`alpine-apk`, `aur-bin`, `brew-tap` and `scoop-bucket` take what describes the
+package from its `Cargo.toml`, so that file is the only place a package value is
+written. Each runs `cargo metadata --no-deps` in its `working-directory` input
+(default `.`) and reads the workspace member named by its `package` input
+(default the `name` input, which defaults to the repository's name): a repo
+whose binary ships from `krypt-cli` passes `package: krypt-cli`. A missing
+`cargo`, a failing `cargo metadata` or a `package` that is not a member of the
+workspace fails the action, so the caller's job checks the repository out first
+(GitHub's Ubuntu runners have `cargo` and `jq`).
+
+**An input wins; else the Cargo value; else the action fails, naming the Cargo
+key to add.** An empty input counts as not given, so an input cannot blank a
+value Cargo has. The values:
+
+| Value                    | Cargo source                                                                  | Used by                                 |
+| ------------------------ | ----------------------------------------------------------------------------- | --------------------------------------- |
+| `description`            | `description`                                                                 | all four                                |
+| `license`                | `license`                                                                     | all four                                |
+| `maintainer`             | the first of `authors`, as written                                            | `aur-bin`, `alpine-apk`                 |
+| `url` / `homepage`       | `homepage`, else `repository` without a trailing `.git`, else the GitHub URL  | all four                                |
+| `binaries`               | the package's bin targets, else the name                                      | all four                                |
+| `completions`, `man`     | `[package.metadata.kryptic]` `completions`, `man`, else `false`               | `aur-bin`, `alpine-apk`, `brew-tap`     |
+| `depends`                | `[package.metadata.kryptic.<aur, alpine or scoop>]` `depends`, else none      | `aur-bin`, `alpine-apk`, `scoop-bucket` |
+| `optdepends`             | `[package.metadata.kryptic.aur]` `optdepends`, one entry per line, else none  | `aur-bin`                               |
+| `notes`                  | `[package.metadata.kryptic.scoop]` `notes`, else none                         | `scoop-bucket`                          |
+| `description` (Homebrew) | `[package.metadata.kryptic.brew]` `description`, else the Cargo `description` | `brew-tap`                              |
+
+- **Binaries.** With no `binaries` input, every bin target of the package is
+  installed, not just the one named after it: a crate with a bin target its
+  release archive does not hold (a dev tool, say) must pass `binaries`, or the
+  install fails.
+- **License.** Cargo's `license` must be SPDX identifiers joined by `OR`.
+  `aur-bin`, `brew-tap` and `scoop-bucket` write them as their list of
+  alternatives (an Arch array, `any_of:`, `MIT|Apache-2.0`); `alpine-apk` keeps
+  the expression. `AND`, `WITH`, parentheses, or a crate with only
+  `license-file`, fail: pass the `license` input instead.
+- **Version.** The package version still comes from the tag (or the `version`
+  input). A real run also fails when Cargo's `version` is not the tag without
+  its `v`; a dry run, which may rehearse an older release, only warns.
+- **Templates** take the same values: `{NAME}`, `{DESCRIPTION}`, `{LICENSE}`,
+  `{HOMEPAGE}` and, for `aur-bin` and `alpine-apk`, `{MAINTAINER}` are filled in
+  beside `{VERSION}` and the checksums. `{LICENSE}` is written as the generated
+  file writes it after `license`: `'MIT' 'Apache-2.0'` for `aur-bin`
+  (`license=({LICENSE})`), `"MIT"` or `any_of: ["MIT", "Apache-2.0"]` for
+  `brew-tap` (`license {LICENSE}`), `MIT|Apache-2.0` for `scoop-bucket` and the
+  expression for `alpine-apk`; `scoop-bucket` escapes each value for a JSON
+  string. A template needs only the values it holds a placeholder for (and
+  `aur-bin` always needs a maintainer, for its `LICENSE`), so a missing Cargo
+  key fails only when it is used. A template that still holds a literal value is
+  used as written.
+
+Values Cargo has no field for live in the packaged crate's
+`[package.metadata.kryptic]` table. Inputs still win over it. A key the actions
+do not know, or a value of the wrong type, fails the action, so a typo is never
+silently ignored:
+
+```toml
+[package.metadata.kryptic]
+completions = true # `<name> --completions bash|zsh|fish`
+man = true # `<name> --man`
+
+[package.metadata.kryptic.aur]
+depends = ["glibc"]
+optdepends = ["wl-clipboard: copying on Wayland"]
+
+[package.metadata.kryptic.alpine]
+depends = ["tzdata"]
+
+[package.metadata.kryptic.scoop]
+depends = ["nerd-fonts/Hack-NF"]
+notes = "Enable PowerShell completions: add 'tmxr --completions powershell | Out-String | Invoke-Expression' to your $PROFILE."
+
+[package.metadata.kryptic.brew]
+# Only when the crate's description breaks Homebrew's rules for desc.
+description = "Tmux-style terminal multiplexer"
+```
+
+`completions` and `man` are read by `scoop-bucket` too and ignored there: Scoop
+installs no completions.
+
 ## alpine-apk
 
 Builds an x86_64 Alpine package from a release's
@@ -201,44 +283,51 @@ keys and the built package are found by search, not assumed, so abuild 3.17 and
 
 - **Generated APKBUILD** (the default): from `name`, `version`, `description`,
   `url`, `license`, `maintainer`, `binaries`, `depends`, `completions` and
-  `man`. It installs each binary in `/usr/bin`, `LICENSE` and `README.md`, and
-  optionally `<name> --completions bash|zsh|fish` output as the three completion
-  files and `<name> --man` output as `man1/<name>.1.gz`. Release binaries are
-  prebuilt, so it sets `options="!check !strip"`.
+  `man`, each from the package's `Cargo.toml` when its input is empty (see
+  [Package metadata from Cargo](#package-metadata-from-cargo)). The maintainer
+  is the first of the crate's `authors`, written as it is there; a crate with no
+  `authors` and no `maintainer` input fails. A description longer than abuild's
+  128 characters fails. It installs each binary in `/usr/bin`, `LICENSE` and
+  `README.md`, and optionally `<name> --completions bash|zsh|fish` output as the
+  three completion files and `<name> --man` output as `man1/<name>.1.gz`.
+  Release binaries are prebuilt, so it sets `options="!check !strip"`.
 - **`template`**: a repo's own `APKBUILD.in`, with `{VERSION}` and
-  `{SHA512_X86_64}` filled in from the version and the tarball. Any other
-  `{PLACEHOLDER}` fails the action. Regular files beside the template (an
-  `install=` script, say) are copied beside the APKBUILD. Its `source=` must
-  name the asset as above: the action puts the tarball in abuild's distfile
-  cache under that name, so nothing is fetched while building.
+  `{SHA512_X86_64}` filled in from the version and the tarball, and `{NAME}`,
+  `{DESCRIPTION}`, `{LICENSE}`, `{HOMEPAGE}` and `{MAINTAINER}` from the values
+  above. Any other `{PLACEHOLDER}` fails the action. Regular files beside the
+  template (an `install=` script, say) are copied beside the APKBUILD. Its
+  `source=` must name the asset as above: the action puts the tarball in
+  abuild's distfile cache under that name, so nothing is fetched while building.
 - **Real run**: downloads the asset from the tag's release with `curl -fsSL`,
   builds, and uploads with `gh release upload --clobber`, so the release must
   exist (run `github-release` first) and a re-run replaces the files. A tag that
-  does not start with `v` fails, as does a `version` that is not the tag without
-  its `v`.
+  does not start with `v` fails, as does a `version`, or a Cargo `version`, that
+  is not the tag without its `v`.
 - **Dry run**: builds from the `tarball` input and uploads nothing. The package
   is left in the working directory, as in a real run.
 
 ### Inputs
 
-| Input         | Default                          | Meaning                                                                                                                                                                                   |
-| ------------- | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`        | the repository's name            | Package name: lower-case letters, digits, `.`, `_`, `+`, `-`.                                                                                                                             |
-| `version`     | the tag without its v            | Package version: digits and letters with `.` and `_`, no hyphen (a `v1.2.3-rc1` tag is refused).                                                                                          |
-| `tag`         | `github.ref_name`                | The release tag, `vX.Y.Z`.                                                                                                                                                                |
-| `description` | `''`                             | One-line description. Required unless `template` is set.                                                                                                                                  |
-| `url`         | the repository's URL             | Package homepage.                                                                                                                                                                         |
-| `license`     | `''`                             | SPDX licence expression. Required unless `template` is set.                                                                                                                               |
-| `maintainer`  | `mxaddict <mxaddict@kryptic.sh>` | The `# Maintainer:` header.                                                                                                                                                               |
-| `binaries`    | the package name                 | Whitespace-separated binaries in the tarball to install in `/usr/bin`.                                                                                                                    |
-| `depends`     | `''`                             | Whitespace-separated Alpine package names needed at run time, such as libraries the binary loads with `dlopen`. Bare names only: no `so:` or `cmd:` dependencies, no version constraints. |
-| `completions` | `false`                          | Install bash, zsh and fish completions from `<name> --completions <shell>`.                                                                                                               |
-| `man`         | `false`                          | Install the man page from `<name> --man`.                                                                                                                                                 |
-| `template`    | `''`                             | Path of an `APKBUILD.in` to use instead of generating one.                                                                                                                                |
-| `token`       | `github.token`                   | Token for `gh`; the job needs `contents: write`.                                                                                                                                          |
-| `image`       | see `action.yml`                 | Alpine image to build in, pinned by digest.                                                                                                                                               |
-| `dry-run`     | `false`                          | Build from `tarball` and upload nothing.                                                                                                                                                  |
-| `tarball`     | `''`                             | Dry run only: the local tarball to build from, in place of the release asset.                                                                                                             |
+| Input               | Default                                             | Meaning                                                                                                                                                                                   |
+| ------------------- | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`              | the repository's name                               | Package name: lower-case letters, digits, `.`, `_`, `+`, `-`.                                                                                                                             |
+| `package`           | the name                                            | The Cargo package to read, a member of the workspace in `working-directory`.                                                                                                              |
+| `working-directory` | `.`                                                 | Where `cargo metadata` runs.                                                                                                                                                              |
+| `version`           | the tag without its v                               | Package version: digits and letters with `.` and `_`, no hyphen (a `v1.2.3-rc1` tag is refused).                                                                                          |
+| `tag`               | `github.ref_name`                                   | The release tag, `vX.Y.Z`.                                                                                                                                                                |
+| `description`       | Cargo's `description`                               | One-line description, at most 128 characters.                                                                                                                                             |
+| `url`               | Cargo's `homepage`, else `repository`, else GitHub  | Package homepage.                                                                                                                                                                         |
+| `license`           | Cargo's `license`                                   | SPDX licence expression.                                                                                                                                                                  |
+| `maintainer`        | the first of Cargo's `authors`                      | The `# Maintainer:` header.                                                                                                                                                               |
+| `binaries`          | Cargo's bin targets, else the name                  | Whitespace-separated binaries in the tarball to install in `/usr/bin`.                                                                                                                    |
+| `depends`           | `[package.metadata.kryptic.alpine]` `depends`       | Whitespace-separated Alpine package names needed at run time, such as libraries the binary loads with `dlopen`. Bare names only: no `so:` or `cmd:` dependencies, no version constraints. |
+| `completions`       | `[package.metadata.kryptic]` `completions`, `false` | Install bash, zsh and fish completions from `<name> --completions <shell>`.                                                                                                               |
+| `man`               | `[package.metadata.kryptic]` `man`, `false`         | Install the man page from `<name> --man`.                                                                                                                                                 |
+| `template`          | `''`                                                | Path of an `APKBUILD.in` to use instead of generating one.                                                                                                                                |
+| `token`             | `github.token`                                      | Token for `gh`; the job needs `contents: write`.                                                                                                                                          |
+| `image`             | see `action.yml`                                    | Alpine image to build in, pinned by digest.                                                                                                                                               |
+| `dry-run`           | `false`                                             | Build from `tarball` and upload nothing.                                                                                                                                                  |
+| `tarball`           | `''`                                                | Dry run only: the local tarball to build from, in place of the release asset.                                                                                                             |
 
 Two pitfalls when calling it:
 
@@ -267,12 +356,11 @@ alpine:
   permissions:
     contents: write
   steps:
-    - uses: kryptic-sh/actions/alpine-apk@v0.7.0
+    - uses: actions/checkout@v7
+    # The rest comes from the tmxr-cli package's Cargo.toml.
+    - uses: kryptic-sh/actions/alpine-apk@v0.8.0
       with:
-        description: A tmux-style terminal multiplexer
-        license: MIT
-        completions: 'true'
-        man: 'true'
+        package: tmxr-cli
 ```
 
 ## aur-bin
@@ -288,8 +376,8 @@ input's default). The image ages, so the container first refreshes the keyring
 (`pacman -Sy archlinux-keyring`), which a package signed by a newer key needs,
 and then upgrades everything (`pacman -Su`); `-Sy` is never run without the
 `-Su` after it. The caller's job is a plain `ubuntu-latest` job with no
-`container:`, and it needs `actions/checkout` only when it passes `template` or
-`files`.
+`container:`, after `actions/checkout`: the package's metadata comes from its
+`Cargo.toml` (see [Package metadata from Cargo](#package-metadata-from-cargo)).
 
 The release's assets are one tarball per architecture, named by the `asset`
 input (default `<name>-v<version>-<arch>-unknown-linux-gnu.tar.gz`, `<arch>`
@@ -299,8 +387,13 @@ their top level.
 
 - **Generated PKGBUILD** (the default): from `name`, `version`, `description`,
   `url`, `license`, `maintainer`, `binaries`, `depends`, `optdepends`,
-  `completions`, `man`, `pkgrel`, `asset` and `arches`. It installs each binary
-  in `/usr/bin`, `LICENSE` and `README.md`, and optionally
+  `completions`, `man`, `pkgrel`, `asset` and `arches`, the metadata from the
+  package's `Cargo.toml` when its input is empty. A description from Cargo gets
+  ` (binary release)` added, as AUR `-bin` packages say; a `description` input
+  is used exactly as given. The maintainer is the first of the crate's
+  `authors`, written as it is there (no `at`/`dot` spelling); a crate with no
+  `authors` and no `maintainer` input fails. It installs each binary in
+  `/usr/bin`, `LICENSE` and `README.md`, and optionally
   `<name> --completions bash|zsh|fish` output as the three completion files and
   `<name> --man` output as `man1/<name>.1`. It provides and conflicts with
   `<name>`. For tmxr's inputs the result is the same code as tmxr's own
@@ -308,13 +401,20 @@ their top level.
 - **`template`**: a repo's own `PKGBUILD-bin.in`, with `{VERSION}` and the
   `{SHA256_X86_64}` and `{SHA256_AARCH64}` of each architecture in `arches`
   filled in, the placeholders the repos use today, so an existing template works
-  as it is. It holds a placeholder for each listed architecture and for no
-  other: a missing one, or one left over for an unlisted architecture, fails the
-  action, as does any other `{PLACEHOLDER}`.
+  as it is, and `{NAME}`, `{DESCRIPTION}`, `{LICENSE}` (`license=({LICENSE})`),
+  `{HOMEPAGE}` and `{MAINTAINER}` from the values above. It holds a placeholder
+  for each listed architecture and for no other: a missing one, or one left over
+  for an unlisted architecture, fails the action, as does any other
+  `{PLACEHOLDER}`.
+- **`LICENSE`**: the action writes the AUR repository's `LICENSE` itself, in
+  either mode: the 0BSD license, which Arch's RFC 40 puts AUR package sources
+  under, with the maintainer as the copyright holder. It is not the package's
+  own license, which the PKGBUILD installs from the tarball.
 - **`files`**: files that go beside the PKGBUILD and into the AUR repository:
-  the `LICENSE` and `.gitignore` the repos keep in `pkg/aur/`, and an `install=`
-  script a template names. They are added with `git add -f`, because the AUR
-  repositories' `.gitignore` excludes everything it does not list.
+  the `.gitignore` the repos keep in `pkg/aur/`, and an `install=` script a
+  template names. A `LICENSE` among them fails the action, since it would
+  replace the one the action writes. They are added with `git add -f`, because
+  the AUR repositories' `.gitignore` excludes everything it does not list.
 - **Checks**, whichever way the PKGBUILD was made, on the `.SRCINFO` makepkg
   wrote: one package named `<name>-bin`, `arch` equal to `arches`, the release's
   version as `pkgver`, a numeric `pkgrel`, the fetched checksum as
@@ -325,9 +425,9 @@ their top level.
 - **Real run**: pushes to `ssh://aur@aur.archlinux.org/<pkgname>.git` branch
   `master` with the commit message `<pkgname> <pkgver>-<pkgrel>`, and does
   nothing when the files are what the AUR already has. The tag must start with
-  `v` and `version` must be the tag without it. The key is written to a mode 600
-  file in a fresh directory and deleted at the end; ssh runs with
-  `StrictHostKeyChecking=yes` against the AUR's host keys pinned in
+  `v`, and `version` and Cargo's `version` must be the tag without it. The key
+  is written to a mode 600 file in a fresh directory and deleted at the end; ssh
+  runs with `StrictHostKeyChecking=yes` against the AUR's host keys pinned in
   `aur-bin/known_hosts`, and with `-F /dev/null` so the runner's ssh
   configuration is ignored. The paths in `GIT_SSH_COMMAND` are absolute and set
   in the script: a `~` in a value from an `env:` block is never expanded, ssh
@@ -340,28 +440,30 @@ their top level.
 
 ### Inputs
 
-| Input         | Default                                             | Meaning                                                                                                        |
-| ------------- | --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `ssh-key`     | `''`                                                | Private key of an AUR account that maintains the package. Required unless `dry-run`.                           |
-| `name`        | the repository's name                               | Upstream name, as the assets are named. The package is `<name>-bin`.                                           |
-| `version`     | the tag without its v                               | Package version: digits and letters with `.`, `_` and `+`, no hyphen.                                          |
-| `tag`         | `github.ref_name`                                   | The release tag, `vX.Y.Z`.                                                                                     |
-| `description` | `''`                                                | One-line description. Required unless `template` is set.                                                       |
-| `url`         | the repository's URL                                | Package homepage.                                                                                              |
-| `license`     | `''`                                                | Whitespace-separated SPDX identifiers (an Arch `license` array). Required unless `template` is set.            |
-| `maintainer`  | `kryptic.sh <hello at kryptic dot sh>`              | The `# Maintainer:` header.                                                                                    |
-| `binaries`    | the package name                                    | Whitespace-separated binaries in the tarball to install in `/usr/bin`.                                         |
-| `depends`     | `''`                                                | Whitespace-separated Arch packages needed at run time, each with an optional constraint such as `glibc>=2.39`. |
-| `optdepends`  | `''`                                                | Optional dependencies, one `package: reason` per line.                                                         |
-| `completions` | `false`                                             | Install bash, zsh and fish completions from `<name> --completions <shell>`. Needs `<name>` among `binaries`.   |
-| `man`         | `false`                                             | Install the man page from `<name> --man`. Needs `<name>` among `binaries`.                                     |
-| `pkgrel`      | `1`                                                 | The generated PKGBUILD's `pkgrel`. A template sets its own.                                                    |
-| `asset`       | `{NAME}-v{VERSION}-{ARCH}-unknown-linux-gnu.tar.gz` | Asset name; `{VERSION}` and `{ARCH}` are required, `{NAME}` is the name.                                       |
-| `arches`      | `x86_64 aarch64`                                    | Whitespace-separated architectures the release ships a tarball and `.sha256` for: `x86_64`, `aarch64` or both. |
-| `template`    | `''`                                                | Path of a `PKGBUILD-bin.in` to use instead of generating one.                                                  |
-| `files`       | `''`                                                | Whitespace-separated files that go beside the PKGBUILD and into the AUR repository.                            |
-| `image`       | see `action.yml`                                    | Arch image `.SRCINFO` is written in, pinned by digest.                                                         |
-| `dry-run`     | `false`                                             | Render and check; push nothing.                                                                                |
+| Input               | Default                                             | Meaning                                                                                                        |
+| ------------------- | --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `ssh-key`           | `''`                                                | Private key of an AUR account that maintains the package. Required unless `dry-run`.                           |
+| `name`              | the repository's name                               | Upstream name, as the assets are named. The package is `<name>-bin`.                                           |
+| `package`           | the name                                            | The Cargo package to read, a member of the workspace in `working-directory`.                                   |
+| `working-directory` | `.`                                                 | Where `cargo metadata` runs.                                                                                   |
+| `version`           | the tag without its v                               | Package version: digits and letters with `.`, `_` and `+`, no hyphen.                                          |
+| `tag`               | `github.ref_name`                                   | The release tag, `vX.Y.Z`.                                                                                     |
+| `description`       | Cargo's `description` and ` (binary release)`       | One-line description, used as given.                                                                           |
+| `url`               | Cargo's `homepage`, else `repository`, else GitHub  | Package homepage.                                                                                              |
+| `license`           | Cargo's `license`, split at `OR`                    | Whitespace-separated SPDX identifiers (an Arch `license` array).                                               |
+| `maintainer`        | the first of Cargo's `authors`                      | The `# Maintainer:` header, and the copyright holder of the AUR repository's `LICENSE`.                        |
+| `binaries`          | Cargo's bin targets, else the name                  | Whitespace-separated binaries in the tarball to install in `/usr/bin`.                                         |
+| `depends`           | `[package.metadata.kryptic.aur]` `depends`          | Whitespace-separated Arch packages needed at run time, each with an optional constraint such as `glibc>=2.39`. |
+| `optdepends`        | `[package.metadata.kryptic.aur]` `optdepends`       | Optional dependencies, one `package: reason` per line.                                                         |
+| `completions`       | `[package.metadata.kryptic]` `completions`, `false` | Install bash, zsh and fish completions from `<name> --completions <shell>`. Needs `<name>` among `binaries`.   |
+| `man`               | `[package.metadata.kryptic]` `man`, `false`         | Install the man page from `<name> --man`. Needs `<name>` among `binaries`.                                     |
+| `pkgrel`            | `1`                                                 | The generated PKGBUILD's `pkgrel`. A template sets its own.                                                    |
+| `asset`             | `{NAME}-v{VERSION}-{ARCH}-unknown-linux-gnu.tar.gz` | Asset name; `{VERSION}` and `{ARCH}` are required, `{NAME}` is the name.                                       |
+| `arches`            | `x86_64 aarch64`                                    | Whitespace-separated architectures the release ships a tarball and `.sha256` for: `x86_64`, `aarch64` or both. |
+| `template`          | `''`                                                | Path of a `PKGBUILD-bin.in` to use instead of generating one.                                                  |
+| `files`             | `''`                                                | Whitespace-separated files that go beside the PKGBUILD and into the AUR repository; not a `LICENSE`.           |
+| `image`             | see `action.yml`                                    | Arch image `.SRCINFO` is written in, pinned by digest.                                                         |
+| `dry-run`           | `false`                                             | Render and check; push nothing.                                                                                |
 
 ### Outputs
 
@@ -396,16 +498,12 @@ aur:
   if: ${{ !contains(github.ref_name, '-') }}
   steps:
     - uses: actions/checkout@v7
-    - uses: kryptic-sh/actions/aur-bin@v0.7.0
+    # The rest comes from the tmxr-cli package's Cargo.toml.
+    - uses: kryptic-sh/actions/aur-bin@v0.8.0
       with:
         ssh-key: ${{ secrets.AUR_SSH_KEY }}
-        description:
-          tmux-style terminal multiplexer for Linux, macOS and Windows (binary
-          release)
-        license: MIT
-        completions: 'true'
-        man: 'true'
-        files: pkg/aur/LICENSE pkg/aur/.gitignore
+        package: tmxr-cli
+        files: pkg/aur/.gitignore
 ```
 
 The `if:` skips prerelease tags, which the action refuses: a skipped job reports
@@ -426,8 +524,9 @@ runs `brew style` on it. The caller's job is a plain `ubuntu-latest` job, which
 has Homebrew installed (the action looks for `brew` on the `PATH`, then in
 `$HOMEBREW_PREFIX` (default `/home/linuxbrew/.linuxbrew`, where Ubuntu runners
 have it off the `PATH`), and fails if it finds none: a formula that was not
-styled is not published). It needs `actions/checkout` only when it passes
-`template`.
+styled is not published), after `actions/checkout`: the package's metadata comes
+from its `Cargo.toml` (see
+[Package metadata from Cargo](#package-metadata-from-cargo)).
 
 The release's assets are one tarball per target, named by the `asset` input
 (default `<name>-v<version>-<target>.tar.gz`), each with a `.sha256` asset
@@ -443,7 +542,18 @@ fails too. A release that still ships Intel macOS passes
 
 - **Generated formula** (the default): from `name`, `version`, `description`,
   `homepage`, `license`, `binaries`, `completions`, `man`, `asset` and
-  `targets`. It installs each binary in `bin`, optionally
+  `targets`, the metadata from the package's `Cargo.toml` when its input is
+  empty. Before `brew style` runs, the description is checked against Homebrew's
+  rules for `desc`, transcribed from its `desc_helper.rb`, and a failure names
+  the rule: no leading or trailing whitespace; "command-line", never "command
+  line" or "commandline"; no leading A, An or The; a capital first letter unless
+  the first word is iOS, iPhone or macOS; not starting with the formula's name
+  (with or without its hyphens, or with spaces between its letters); no full
+  stop at the end unless it ends in "etc."; at most 80 characters. That check
+  covers those rules only: `brew style` stays the final word, and alone catches
+  an emoji or other Unicode symbol. A crate whose description cannot follow them
+  sets `description` in `[package.metadata.kryptic.brew]`, which is used in its
+  place. It installs each binary in `bin`, optionally
   `<name> --completions bash|zsh|fish` output as the shell completions and
   `<name> --man` output as `man1/<name>.1`, and tests that `<name> --version`
   prints the formula's version. Several `license` identifiers mean any of them
@@ -467,10 +577,12 @@ fails too. A release that still ships Intel macOS passes
 - **`template`**: a repo's own formula template, with `{VERSION}` and the
   `{SHA256_AARCH64_DARWIN}`, `{SHA256_X86_64_DARWIN}`, `{SHA256_AARCH64_LINUX}`
   and `{SHA256_X86_64_LINUX}` of each target in `targets` filled in, the
-  placeholders the repos use today. It holds a placeholder for each listed
-  target and for no other: a missing one, or one left over for an unlisted
-  target (a `{SHA256_X86_64_DARWIN}` when `targets` is `aarch64-apple-darwin`
-  alone), fails the action, as does any other `{PLACEHOLDER}`. A Ruby `#{...}`
+  placeholders the repos use today, and `{NAME}`, `{DESCRIPTION}` (checked as
+  above), `{LICENSE}` (`license {LICENSE}`) and `{HOMEPAGE}` from the values
+  above. It holds a placeholder for each listed target and for no other: a
+  missing one, or one left over for an unlisted target (a
+  `{SHA256_X86_64_DARWIN}` when `targets` is `aarch64-apple-darwin` alone),
+  fails the action, as does any other `{PLACEHOLDER}`. A Ruby `#{...}`
   interpolation is not a placeholder. The template must itself pass
   `brew style`: the repos' current templates pick the url with `on_arm` and
   `on_intel` blocks, which it refuses, so each has to move to the
@@ -496,37 +608,40 @@ fails too. A release that still ships Intel macOS passes
   a file.
 - **Real run**: pushes to `git@github.com:kryptic-sh/homebrew-tap.git` branch
   `main` with the commit message `<name> <version>`, and does nothing when the
-  file is what the tap already has. The tag must start with `v` and `version`
-  must be the tag without it. The key is written to a mode 600 file in a fresh
-  directory and deleted at the end; ssh runs with `StrictHostKeyChecking=yes`
-  against GitHub's host keys pinned in `brew-tap/known_hosts`, and with
-  `-F /dev/null` so the runner's ssh configuration is ignored. The paths in
-  `GIT_SSH_COMMAND` are absolute and set in the script: a `~` in a value from an
-  `env:` block is never expanded, ssh would not find the pinned host keys, and
-  strict checking would fail with "No ED25519 host key is known". Only the step
-  that pushes sees the key, and it is never printed.
+  file is what the tap already has. The tag must start with `v`, and `version`
+  and Cargo's `version` must be the tag without it. The key is written to a mode
+  600 file in a fresh directory and deleted at the end; ssh runs with
+  `StrictHostKeyChecking=yes` against GitHub's host keys pinned in
+  `brew-tap/known_hosts`, and with `-F /dev/null` so the runner's ssh
+  configuration is ignored. The paths in `GIT_SSH_COMMAND` are absolute and set
+  in the script: a `~` in a value from an `env:` block is never expanded, ssh
+  would not find the pinned host keys, and strict checking would fail with "No
+  ED25519 host key is known". Only the step that pushes sees the key, and it is
+  never printed.
 - **Dry run**: renders and checks as above, downloading the `.sha256` files, and
   pushes nothing, so the release for the tag must exist. To rehearse on a branch
   pass the last release's `tag`.
 
 ### Inputs
 
-| Input         | Default                             | Meaning                                                                                                                                                                                                              |
-| ------------- | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ssh-key`     | `''`                                | A deploy key with write access to the tap. Required unless `dry-run`.                                                                                                                                                |
-| `name`        | the repository's name               | Upstream name, as the assets are named, and the formula's name: lower-case letters, digits and hyphens.                                                                                                              |
-| `version`     | the tag without its v               | Formula version: digits and letters with `.`, `_` and `+`, no hyphen.                                                                                                                                                |
-| `tag`         | `github.ref_name`                   | The release tag, `vX.Y.Z`.                                                                                                                                                                                           |
-| `description` | `''`                                | One-line description. Required unless `template` is set.                                                                                                                                                             |
-| `homepage`    | the repository's URL                | Formula homepage.                                                                                                                                                                                                    |
-| `license`     | `''`                                | Whitespace-separated SPDX identifiers; several mean any of them. Required unless `template` is set.                                                                                                                  |
-| `binaries`    | the formula name                    | Whitespace-separated binaries in the tarball to install in `bin`.                                                                                                                                                    |
-| `completions` | `false`                             | Install bash, zsh and fish completions from `<name> --completions <shell>`. Needs `<name>` among `binaries`.                                                                                                         |
-| `man`         | `false`                             | Install the man page from `<name> --man`. Needs `<name>` among `binaries`.                                                                                                                                           |
-| `asset`       | `{NAME}-v{VERSION}-{TARGET}.tar.gz` | Asset name; `{VERSION}` and `{TARGET}` are required, `{NAME}` is the name.                                                                                                                                           |
-| `targets`     | `aarch64-apple-darwin`              | Whitespace-separated targets the release ships a tarball and `.sha256` for: `aarch64` and `x86_64` with `apple-darwin` or `unknown-linux-gnu`, both architectures of each OS named, or `aarch64-apple-darwin` alone. |
-| `template`    | `''`                                | Path of a formula template to use instead of generating one.                                                                                                                                                         |
-| `dry-run`     | `false`                             | Render and check; push nothing.                                                                                                                                                                                      |
+| Input               | Default                                                                     | Meaning                                                                                                                                                                                                              |
+| ------------------- | --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ssh-key`           | `''`                                                                        | A deploy key with write access to the tap. Required unless `dry-run`.                                                                                                                                                |
+| `name`              | the repository's name                                                       | Upstream name, as the assets are named, and the formula's name: lower-case letters, digits and hyphens.                                                                                                              |
+| `package`           | the name                                                                    | The Cargo package to read, a member of the workspace in `working-directory`.                                                                                                                                         |
+| `working-directory` | `.`                                                                         | Where `cargo metadata` runs.                                                                                                                                                                                         |
+| `version`           | the tag without its v                                                       | Formula version: digits and letters with `.`, `_` and `+`, no hyphen.                                                                                                                                                |
+| `tag`               | `github.ref_name`                                                           | The release tag, `vX.Y.Z`.                                                                                                                                                                                           |
+| `description`       | `[package.metadata.kryptic.brew]` `description`, else Cargo's `description` | One-line description, following Homebrew's rules for `desc`.                                                                                                                                                         |
+| `homepage`          | Cargo's `homepage`, else `repository`, else GitHub                          | Formula homepage.                                                                                                                                                                                                    |
+| `license`           | Cargo's `license`, split at `OR`                                            | Whitespace-separated SPDX identifiers; several mean any of them.                                                                                                                                                     |
+| `binaries`          | Cargo's bin targets, else the name                                          | Whitespace-separated binaries in the tarball to install in `bin`.                                                                                                                                                    |
+| `completions`       | `[package.metadata.kryptic]` `completions`, `false`                         | Install bash, zsh and fish completions from `<name> --completions <shell>`. Needs `<name>` among `binaries`.                                                                                                         |
+| `man`               | `[package.metadata.kryptic]` `man`, `false`                                 | Install the man page from `<name> --man`. Needs `<name>` among `binaries`.                                                                                                                                           |
+| `asset`             | `{NAME}-v{VERSION}-{TARGET}.tar.gz`                                         | Asset name; `{VERSION}` and `{TARGET}` are required, `{NAME}` is the name.                                                                                                                                           |
+| `targets`           | `aarch64-apple-darwin`                                                      | Whitespace-separated targets the release ships a tarball and `.sha256` for: `aarch64` and `x86_64` with `apple-darwin` or `unknown-linux-gnu`, both architectures of each OS named, or `aarch64-apple-darwin` alone. |
+| `template`          | `''`                                                                        | Path of a formula template to use instead of generating one.                                                                                                                                                         |
+| `dry-run`           | `false`                                                                     | Render and check; push nothing.                                                                                                                                                                                      |
 
 ### Outputs
 
@@ -565,21 +680,19 @@ brew:
   environment: release
   if: ${{ !contains(github.ref_name, '-') }}
   steps:
-    - uses: kryptic-sh/actions/brew-tap@v0.7.0
+    - uses: actions/checkout@v7
+    # The rest comes from the tmxr-cli package's Cargo.toml.
+    - uses: kryptic-sh/actions/brew-tap@v0.8.0
       with:
         ssh-key: ${{ secrets.BREW_SSH_KEY }}
-        description:
-          Tmux-style terminal multiplexer for Linux, macOS and Windows
-        license: MIT
-        completions: 'true'
-        man: 'true'
+        package: tmxr-cli
 ```
 
 The `if:` skips prerelease tags, which the action refuses: a skipped job reports
 `skipped`, so a verdict job that requires every result to be `success` must
 allow that one. `environment: release` is where the `BREW_SSH_KEY` secret lives.
 Pass `tag` explicitly when the job can run on a branch (a `workflow_dispatch`),
-as for `alpine-apk`. A repo with a template adds `actions/checkout` and
+as for `alpine-apk`. A repo with a template adds
 `template: pkg/homebrew/<name>.rb.in`.
 
 ## scoop-bucket
@@ -591,8 +704,9 @@ Publishes a release's prebuilt Windows zips as a Scoop manifest in
 `<asset>.sha256` file, downloaded with `curl -fsSL` (a missing file, an empty
 one or an error page fails the action; none is ever taken for a checksum),
 renders the manifest and checks it. The caller's job is a plain `ubuntu-latest`
-job (the action needs `jq`, which it has). It needs `actions/checkout` only when
-it passes `template`.
+job (the action needs `jq`, which it has), after `actions/checkout`: the
+package's metadata comes from its `Cargo.toml` (see
+[Package metadata from Cargo](#package-metadata-from-cargo)).
 
 The release's assets are one zip per target, named by the `asset` input (default
 `<name>-v<version>-<target>.zip`), each with a `.sha256` asset beside it,
@@ -600,8 +714,9 @@ holding the binaries at the top level of the zip (the manifest has no
 `extract_dir`).
 
 - **Generated manifest** (the default): from `name`, `version`, `description`,
-  `homepage`, `license`, `binaries`, `depends`, `notes`, `asset` and `targets`.
-  The JSON is written by `jq`, so no text needs escaping, in a fixed key order
+  `homepage`, `license`, `binaries`, `depends`, `notes`, `asset` and `targets`,
+  the metadata from the package's `Cargo.toml` when its input is empty. The JSON
+  is written by `jq`, so no text needs escaping, in a fixed key order
   (`version`, `description`, `homepage`, `license`, `architecture`, `depends`,
   `bin`, `notes`, `checkver`, `autoupdate`) and a fixed architecture order
   (`64bit`, then `arm64`) whatever the order of `targets`. Several `license`
@@ -618,11 +733,13 @@ holding the binaries at the top level of the zip (the manifest has no
   missing dependency and another binary).
 - **`template`**: a repo's own manifest template, with `{VERSION}` and the
   `{SHA256_X86_64_WINDOWS}` and `{SHA256_AARCH64_WINDOWS}` of each target in
-  `targets` filled in, the placeholders the repos use today. It holds a
-  placeholder for each listed target and for no other: a missing one, or one
-  left over for an unlisted target, fails the action, as does any other
-  `{PLACEHOLDER}`. A template can carry what the inputs cannot say (`shortcuts`,
-  `persist`, `extract_dir`...); it is pushed as written, not reformatted.
+  `targets` filled in, the placeholders the repos use today, and `{NAME}`,
+  `{DESCRIPTION}`, `{LICENSE}` and `{HOMEPAGE}` from the values above, escaped
+  for the JSON string they sit in. It holds a placeholder for each listed target
+  and for no other: a missing one, or one left over for an unlisted target,
+  fails the action, as does any other `{PLACEHOLDER}`. A template can carry what
+  the inputs cannot say (`shortcuts`, `persist`, `extract_dir`...); it is pushed
+  as written, not reformatted.
 - **Checks**, whichever way the manifest was made, on the file that is pushed:
   it is valid JSON and an object; `version`, `description` and `homepage` are
   non-empty strings, `license` a non-empty string (or an object with an
@@ -647,35 +764,38 @@ holding the binaries at the top level of the zip (the manifest has no
   nothing on the runner is Scoop.
 - **Real run**: pushes to `git@github.com:kryptic-sh/scoop-bucket.git` branch
   `main` with the commit message `<name> <version>`, and does nothing when the
-  file is what the bucket already has. The tag must start with `v` and `version`
-  must be the tag without it. The key is written to a mode 600 file in a fresh
-  directory and deleted at the end; ssh runs with `StrictHostKeyChecking=yes`
-  against GitHub's host keys pinned in `scoop-bucket/known_hosts`, and with
-  `-F /dev/null` so the runner's ssh configuration is ignored. The paths in
-  `GIT_SSH_COMMAND` are absolute and set in the script (see `brew-tap` for why).
-  Only the step that pushes sees the key, and it is never printed.
+  file is what the bucket already has. The tag must start with `v`, and
+  `version` and Cargo's `version` must be the tag without it. The key is written
+  to a mode 600 file in a fresh directory and deleted at the end; ssh runs with
+  `StrictHostKeyChecking=yes` against GitHub's host keys pinned in
+  `scoop-bucket/known_hosts`, and with `-F /dev/null` so the runner's ssh
+  configuration is ignored. The paths in `GIT_SSH_COMMAND` are absolute and set
+  in the script (see `brew-tap` for why). Only the step that pushes sees the
+  key, and it is never printed.
 - **Dry run**: renders and checks as above, downloading the `.sha256` files, and
   pushes nothing, so the release for the tag must exist. To rehearse on a branch
   pass the last release's `tag`.
 
 ### Inputs
 
-| Input         | Default                          | Meaning                                                                                                                                                                     |
-| ------------- | -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ssh-key`     | `''`                             | A deploy key with write access to the bucket. Required unless `dry-run`.                                                                                                    |
-| `name`        | the repository's name            | Upstream name, as the assets are named, and the manifest's name: lower-case letters, digits and `.`, `_`, `+`, `-`.                                                         |
-| `version`     | the tag without its v            | Manifest version: digits and letters with `.`, `_` and `+`, no hyphen. The release read is `v<version>`, so a dry run with a `version` other than the tag's reads that one. |
-| `tag`         | `github.ref_name`                | The release tag, `vX.Y.Z`.                                                                                                                                                  |
-| `description` | `''`                             | One-line description. Required unless `template` is set.                                                                                                                    |
-| `homepage`    | the repository's URL             | Manifest homepage.                                                                                                                                                          |
-| `license`     | `''`                             | Whitespace-separated SPDX identifiers, joined with a bar. Required unless `template` is set.                                                                                |
-| `binaries`    | the manifest name                | Whitespace-separated binaries in the zip to put on the `PATH`, without `.exe`.                                                                                              |
-| `depends`     | `''`                             | Whitespace-separated Scoop packages to install first, `name` or `bucket/name`.                                                                                              |
-| `notes`       | `''`                             | One line shown after installing (no newline).                                                                                                                               |
-| `asset`       | `{NAME}-v{VERSION}-{TARGET}.zip` | Asset name; `{VERSION}` and `{TARGET}` are required, `{NAME}` is the name.                                                                                                  |
-| `targets`     | `x86_64-pc-windows-msvc`         | Whitespace-separated targets the release ships a zip and `.sha256` for: `x86_64-pc-windows-msvc` (`64bit`) and `aarch64-pc-windows-msvc` (`arm64`).                         |
-| `template`    | `''`                             | Path of a manifest template to use instead of generating one.                                                                                                               |
-| `dry-run`     | `false`                          | Render and check; push nothing.                                                                                                                                             |
+| Input               | Default                                            | Meaning                                                                                                                                                                     |
+| ------------------- | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ssh-key`           | `''`                                               | A deploy key with write access to the bucket. Required unless `dry-run`.                                                                                                    |
+| `name`              | the repository's name                              | Upstream name, as the assets are named, and the manifest's name: lower-case letters, digits and `.`, `_`, `+`, `-`.                                                         |
+| `package`           | the name                                           | The Cargo package to read, a member of the workspace in `working-directory`.                                                                                                |
+| `working-directory` | `.`                                                | Where `cargo metadata` runs.                                                                                                                                                |
+| `version`           | the tag without its v                              | Manifest version: digits and letters with `.`, `_` and `+`, no hyphen. The release read is `v<version>`, so a dry run with a `version` other than the tag's reads that one. |
+| `tag`               | `github.ref_name`                                  | The release tag, `vX.Y.Z`.                                                                                                                                                  |
+| `description`       | Cargo's `description`                              | One-line description.                                                                                                                                                       |
+| `homepage`          | Cargo's `homepage`, else `repository`, else GitHub | Manifest homepage.                                                                                                                                                          |
+| `license`           | Cargo's `license`, split at `OR`                   | Whitespace-separated SPDX identifiers, joined with a bar.                                                                                                                   |
+| `binaries`          | Cargo's bin targets, else the name                 | Whitespace-separated binaries in the zip to put on the `PATH`, without `.exe`.                                                                                              |
+| `depends`           | `[package.metadata.kryptic.scoop]` `depends`       | Whitespace-separated Scoop packages to install first, `name` or `bucket/name`.                                                                                              |
+| `notes`             | `[package.metadata.kryptic.scoop]` `notes`         | One line shown after installing (no newline).                                                                                                                               |
+| `asset`             | `{NAME}-v{VERSION}-{TARGET}.zip`                   | Asset name; `{VERSION}` and `{TARGET}` are required, `{NAME}` is the name.                                                                                                  |
+| `targets`           | `x86_64-pc-windows-msvc`                           | Whitespace-separated targets the release ships a zip and `.sha256` for: `x86_64-pc-windows-msvc` (`64bit`) and `aarch64-pc-windows-msvc` (`arm64`).                         |
+| `template`          | `''`                                               | Path of a manifest template to use instead of generating one.                                                                                                               |
+| `dry-run`           | `false`                                            | Render and check; push nothing.                                                                                                                                             |
 
 ### Outputs
 
@@ -712,15 +832,12 @@ scoop:
   environment: release
   if: ${{ !contains(github.ref_name, '-') }}
   steps:
-    - uses: kryptic-sh/actions/scoop-bucket@v0.7.0
+    - uses: actions/checkout@v7
+    # The rest, notes included, comes from the tmxr-cli package's Cargo.toml.
+    - uses: kryptic-sh/actions/scoop-bucket@v0.8.0
       with:
         ssh-key: ${{ secrets.SCOOP_SSH_KEY }}
-        description:
-          A tmux-style terminal multiplexer for Linux, macOS and Windows
-        license: MIT
-        notes: >-
-          Enable PowerShell completions: add 'tmxr --completions powershell |
-          Out-String | Invoke-Expression' to your $PROFILE.
+        package: tmxr-cli
 ```
 
 The `if:` skips prerelease tags, which the action refuses: a skipped job reports
@@ -728,7 +845,7 @@ The `if:` skips prerelease tags, which the action refuses: a skipped job reports
 allow that one. `environment: release` is where the `SCOOP_SSH_KEY` secret
 lives. Pass `tag` explicitly when the job can run on a branch (a
 `workflow_dispatch`), as for `alpine-apk`. A repo with a template adds
-`actions/checkout` and `template: pkg/scoop/<name>.json.in`.
+`template: pkg/scoop/<name>.json.in`.
 
 ## cargo-deny, cargo-audit and machete
 

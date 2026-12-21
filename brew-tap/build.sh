@@ -3,17 +3,23 @@
 # against the release, and runs `brew style` on it. Pushes nothing: push.sh
 # does that.
 #
-# Inputs arrive through the environment (set by action.yml):
+# Inputs arrive through the environment (set by action.yml). An empty
+# metadata input takes the Cargo package's value (lib/crate-metadata.sh):
 #   INPUT_NAME         upstream name, as the release assets are named, and the
 #                      formula's name. Empty is the repository's name
+#   INPUT_PACKAGE      the Cargo package to read; empty is the name
+#   INPUT_WORKING_DIRECTORY  where `cargo metadata` runs; empty is "."
 #   INPUT_VERSION      formula version; empty takes it from INPUT_TAG
 #   INPUT_TAG          the release tag, "vX.Y.Z"
-#   INPUT_DESCRIPTION  one-line description (generated formula)
-#   INPUT_HOMEPAGE     homepage; empty is the repository's URL
-#   INPUT_LICENSE      whitespace-separated SPDX identifiers (generated);
-#                      several mean any of them
+#   INPUT_DESCRIPTION  one-line description; empty is Cargo's
+#                      [package.metadata.kryptic.brew] description, else its
+#                      description
+#   INPUT_HOMEPAGE     homepage; empty is Cargo's homepage, else its
+#                      repository, else the repository's URL
+#   INPUT_LICENSE      whitespace-separated SPDX identifiers, several meaning
+#                      any of them; empty is Cargo's license, split at OR
 #   INPUT_BINARIES     whitespace-separated binaries to install in bin; empty is
-#                      the formula name
+#                      Cargo's bin targets, else the formula name
 #   INPUT_COMPLETIONS  "true" installs `<name> --completions <shell>` output
 #   INPUT_MAN          "true" installs `<name> --man` output as a man page
 #   INPUT_ASSET        release asset name with {NAME}, {VERSION} and {TARGET}
@@ -38,6 +44,8 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=lib.sh
 source "$here/lib.sh"
+# shellcheck source=../lib/crate-metadata.sh
+source "$here/../lib/crate-metadata.sh"
 
 fail() {
   echo "::error::$*"
@@ -45,14 +53,16 @@ fail() {
 }
 
 name=${INPUT_NAME:-}
+package=${INPUT_PACKAGE:-}
+working_directory=${INPUT_WORKING_DIRECTORY:-.}
 tag=${INPUT_TAG:-}
 version=${INPUT_VERSION:-}
 description=${INPUT_DESCRIPTION:-}
 homepage=${INPUT_HOMEPAGE:-}
 license=${INPUT_LICENSE:-}
 binaries=${INPUT_BINARIES:-}
-completions=${INPUT_COMPLETIONS:-false}
-man=${INPUT_MAN:-false}
+completions=${INPUT_COMPLETIONS:-}
+man=${INPUT_MAN:-}
 asset_pattern=${INPUT_ASSET:-}
 targets=${INPUT_TARGETS:-}
 template=${INPUT_TEMPLATE:-}
@@ -63,9 +73,10 @@ brew_hook=${BREW_TAP_TEST_BREW:-}
 
 normalize_lists targets license binaries
 
+# completions and man may be empty, for Cargo's value; dry_run never is.
 for flag in dry_run completions man; do
   case "${!flag}" in
-    true | false) ;;
+    true | false | '') ;;
     *) fail "${flag//_/-} must be 'true' or 'false', got '${!flag}'" ;;
   esac
 done
@@ -104,18 +115,43 @@ if [ "$dry_run" = false ] && [ "$version" != "${tag#v}" ]; then
   fail "version '${version}' is not the tag '${tag}' without its 'v'"
 fi
 
-if [ -z "$template" ]; then
-  [ -n "$homepage" ] || homepage="https://github.com/${repository}"
-  for field in description homepage; do
-    is_formula_text "${!field}" ||
-      fail "$field is empty or has a quote, \$, backtick, backslash, #{ or control character in it"
-  done
-  [ -n "$license" ] || fail "license is empty (needed unless template is set)"
-  [ -n "$binaries" ] || binaries=$name
+[ -z "$template" ] || [ -f "$template" ] || fail "template '${template}' does not exist"
+
+# What no input gives comes from the package's Cargo.toml: each value a
+# generated formula uses, and each a template holds the placeholder of.
+load_crate_metadata "${package:-$name}" "$working_directory" || exit 1
+check_crate_version "$tag" "$dry_run" || exit 1
+# uses <PLACEHOLDER>: success when the formula will hold that value.
+uses() { [ -z "$template" ] || template_uses "$template" "$1"; }
+if uses DESCRIPTION; then
+  # A description only Homebrew's rules need, when the crate's breaks them.
+  [ -n "$description" ] || description=$CRATE_BREW_DESCRIPTION
+  from_crate description description "$CRATE_DESCRIPTION" description || exit 1
+  is_formula_text "$description" ||
+    fail "description has a quote, \$, backtick, backslash, #{ or control character in it"
+  # Before brew style, which finds the same, so the message names the rule.
+  if rule=$(desc_rule_broken "$description" "$name"); then
+    fail "description '${description}' breaks Homebrew's rules for desc: ${rule}; pass the description input, or set description in [package.metadata.kryptic.brew]"
+  fi
+fi
+if uses HOMEPAGE; then
+  [ -n "$homepage" ] || homepage=${CRATE_HOMEPAGE:-https://github.com/${repository}}
+  is_formula_text "$homepage" ||
+    fail "homepage has a quote, \$, backtick, backslash, #{ or control character in it"
+fi
+if uses LICENSE; then
+  resolve_license license || exit 1
   # Unquoted on purpose: whitespace-separated lists.
   for word in $license; do
     is_license_id "$word" || fail "license '${word}' is not an SPDX identifier"
   done
+fi
+
+if [ -z "$template" ]; then
+  [ -n "$binaries" ] || binaries=${CRATE_BINARIES:-$name}
+  [ -n "$completions" ] || completions=${CRATE_COMPLETIONS:-false}
+  [ -n "$man" ] || man=${CRATE_MAN:-false}
+  # Unquoted on purpose: whitespace-separated lists.
   for word in $binaries; do
     is_word "$word" || fail "'${word}' is not a valid binary name"
   done
@@ -123,8 +159,6 @@ if [ -z "$template" ]; then
     [[ " $binaries " == *" $name "* ]] ||
       fail "completions and man run '${name}' from the tarball, but binaries does not install it"
   fi
-elif [ ! -f "$template" ]; then
-  fail "template '${template}' does not exist"
 fi
 
 if [ -n "$base_url" ]; then
@@ -182,10 +216,15 @@ if [ -n "$template" ]; then
       fail "template ${template} has {$(placeholder_of "$target")}, but targets does not list ${target}"
     fi
   done
-  render_template "$template" "$version" "$checksums" >"$formula"
-  if ! unfilled=$(unfilled_formula_placeholders "$formula"); then
+  render_template "$template" "$version" "$checksums" >"$scratch/versioned"
+  fill_placeholders "$scratch/versioned" NAME="$name" DESCRIPTION="$description" \
+    LICENSE="$(license_value "$license")" HOMEPAGE="$homepage" >"$formula"
+  # What the template leaves unfilled, with the metadata placeholders blanked:
+  # a value holding a {PLACEHOLDER} is the caller's text, not the template's.
+  fill_placeholders "$scratch/versioned" NAME= DESCRIPTION= LICENSE= HOMEPAGE= >"$scratch/template-left"
+  if ! unfilled=$(unfilled_formula_placeholders "$scratch/template-left"); then
     echo "$unfilled"
-    fail "unfilled placeholder in ${template}; only {VERSION} and {SHA256_<ARCH>_<OS>} for each of targets (${targets}) are filled"
+    fail "unfilled placeholder in ${template}; only {VERSION}, {SHA256_<ARCH>_<OS>} for each of targets (${targets}), {NAME}, {DESCRIPTION}, {LICENSE} and {HOMEPAGE} are filled"
   fi
 else
   render_generated "$name" "$version" "$description" "$homepage" "$license" \

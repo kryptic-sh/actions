@@ -1,0 +1,9 @@
+[package]
+name = "license-file"
+description = "Fixture crate with a license file and no SPDX license"
+license-file = "LICENSE"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true

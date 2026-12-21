@@ -2,25 +2,35 @@
 # Checks what the aur-bin action rendered for the fixture package, against
 # literals written here and not read back from the action or the fixtures'
 # checksum files. Used by tests/aur-bin.sh and by the CI self-test.
-#   aur-bin-verify.sh <generated|template|x86_64|template-x86_64> <directory>
+#   aur-bin-verify.sh <generated|template|x86_64|template-x86_64|cargo>
+#     <directory>
 # <directory> is the action's `directory` output. "generated" expects the
 # PKGBUILD the self-test's inputs make; "template" expects the fixture
-# template's, with its LICENSE and install script beside it. The x86_64 modes
-# are the x86_64-only release, version 5.0.0, generated and from its template.
+# template's, with its install script beside it. The x86_64 modes are the
+# x86_64-only release, version 5.0.0, generated and from its template. "cargo"
+# expects the PKGBUILD made with no metadata input at all, from the workspace
+# fixture crate in tests/fixtures/crate-metadata. Each has the 0BSD LICENSE the
+# action writes, held by the maintainer input in "generated" and by the fixture
+# crate's first author in the others.
 set -euo pipefail
 
-mode=${1:?usage: aur-bin-verify.sh <generated|template|x86_64|template-x86_64> <directory>}
+mode=${1:?usage: aur-bin-verify.sh <generated|template|x86_64|template-x86_64|cargo> <directory>}
 dir=${2:?}
 version=1.0.0
 only_x86=false
+# The single fixture crate's first author, the maintainer when no input gives
+# one.
+holder="Fixture <fixture@example.com>"
 case "$mode" in
-  generated | template) ;;
+  generated) holder="Fixture <fixture at kryptic dot sh>" ;;
+  template) ;;
+  cargo) holder="Fixture Maintainer <maintainer@example.com>" ;;
   x86_64 | template-x86_64)
     version=5.0.0
     only_x86=true
     ;;
   *)
-    echo "mode must be generated, template, x86_64 or template-x86_64, got '${mode}'"
+    echo "mode must be generated, template, x86_64, template-x86_64 or cargo, got '${mode}'"
     exit 2
     ;;
 esac
@@ -66,9 +76,42 @@ else
 fi
 if grep -qE '(^|[^$])\{[A-Z][A-Z0-9_]*\}' "$pkgbuild"; then fail "the PKGBUILD has an unfilled placeholder"; fi
 
-if [ "$mode" = generated ] || [ "$mode" = x86_64 ]; then
-  [ ! -e "$dir/LICENSE" ] || fail "a LICENSE came from nowhere in generated mode"
+# The AUR repository's LICENSE: the 0BSD text, which Arch's RFC 40 puts package
+# sources under, with the maintainer as the copyright holder.
+{
+  echo "Copyright (c) $holder"
+  cat <<'LICENSE'
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+LICENSE
+} | cmp -s - "$dir/LICENSE" || fail "the LICENSE beside the PKGBUILD is not the 0BSD text held by '${holder}'"
+
+if [ "$mode" = cargo ]; then
+  has "$srcinfo" $'\tpkgrel = 1'
+  has "$srcinfo" $'\tpkgdesc = Fixture tool for the kryptic-sh actions, read from Cargo (binary release)'
+  has "$srcinfo" $'\turl = https://www.kryptic.sh/projects/fixtool/'
+  has "$srcinfo" $'\tlicense = MIT'
+  has "$srcinfo" $'\tlicense = Apache-2.0'
+  has "$srcinfo" $'\tdepends = glibc'
+  has "$srcinfo" $'\toptdepends = vulkan-driver: a Vulkan driver'
+  has "$srcinfo" $'\toptdepends = wl-clipboard: copying on Wayland'
+  has "$pkgbuild" "# Maintainer: $holder"
+  has "$pkgbuild" $'    install -Dm755 "$srcdir/fixtool" "$pkgdir/usr/bin/fixtool"'
+  has "$pkgbuild" $'    install -Dm755 "$srcdir/fixtool-extra" "$pkgdir/usr/bin/fixtool-extra"'
+  has "$pkgbuild" $'    "$srcdir/fixtool" --completions zsh >"$srcdir/fixtool.zsh"'
+  has "$pkgbuild" $'    install -Dm644 "$srcdir/fixtool.man" "$pkgdir/usr/share/man/man1/fixtool.1"'
+elif [ "$mode" = generated ] || [ "$mode" = x86_64 ]; then
   if [ "$mode" = generated ]; then
+    has "$srcinfo" $'\tpkgdesc = The aur-bin action\'s fixture'
     has "$srcinfo" $'\tpkgrel = 3'
     has "$srcinfo" $'\tlicense = MIT'
     has "$srcinfo" $'\tlicense = Apache-2.0'
@@ -84,6 +127,7 @@ if [ "$mode" = generated ] || [ "$mode" = x86_64 ]; then
   else
     has "$srcinfo" $'\tpkgrel = 1'
     has "$srcinfo" $'\tlicense = MIT'
+    has "$pkgbuild" "# Maintainer: $holder"
     if grep -qF -- '--completions' "$pkgbuild"; then fail "the PKGBUILD runs the binary"; fi
   fi
 elif [ "$mode" = template ]; then
@@ -92,7 +136,6 @@ elif [ "$mode" = template ]; then
   lacks "$pkgbuild" 'pkgver={VERSION}'
   has "$pkgbuild" "pkgver=$version"
   [ -s "$dir/fixtool-bin.install" ] || fail "the install script is not beside the PKGBUILD"
-  [ -s "$dir/LICENSE" ] || fail "the LICENSE is not beside the PKGBUILD"
 else
   has "$srcinfo" $'\tpkgrel = 1'
   lacks "$pkgbuild" 'pkgver={VERSION}'

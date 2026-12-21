@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Checks the helpers shared by cargo-deny, cargo-audit and machete
 # (lib/pinned-version.sh, lib/run-in-directory.sh) and what each action.yml
-# pins, with no tool installed and no network. The tools run against fixtures
+# pins, and that the packaging actions define their shared inputs alike, with
+# no tool installed and no network. The tools run against fixtures
 # in tests/check-fixtures.sh and in the CI self-tests.
 set -euo pipefail
 
@@ -88,5 +89,34 @@ if run_in "$scratch/missing" true; then
 fi
 grep -q 'is not a directory' "$out" || { echo "FAIL: wrong message for a missing directory"; cat "$out"; exit 1; }
 echo "ok: running in the working directory"
+
+# The inputs the packaging actions share with lib/crate-metadata.sh are defined
+# alike in each, and each passes them to its build step.
+packaging=(aur-bin alpine-apk brew-tap scoop-bucket)
+# input_block <action.yml> <input>: the input's lines, from its name to the
+# next input or the end of inputs.
+input_block() {
+  awk -v name="  $2:" '
+    $0 == name { found = 1; print; next }
+    found && (/^  [a-z][a-z-]*:$/ || /^[^ ]/) { exit }
+    found { print }' "$1"
+}
+for input in package working-directory; do
+  want=$(input_block "$root/${packaging[0]}/action.yml" "$input")
+  [ "$(wc -l <<<"$want")" -gt 2 ] || { echo "FAIL: no $input input in ${packaging[0]}/action.yml"; exit 1; }
+  env_name=INPUT_$(tr 'a-z-' 'A-Z_' <<<"$input")
+  for action in "${packaging[@]}"; do
+    yml="$root/$action/action.yml"
+    got=$(input_block "$yml" "$input")
+    [ "$got" = "$want" ] || {
+      echo "FAIL: $action's $input input differs from ${packaging[0]}'s"
+      diff <(printf '%s\n' "$want") <(printf '%s\n' "$got") || true
+      exit 1
+    }
+    grep -qxF "        $env_name: \${{ inputs.$input }}" "$yml" ||
+      { echo "FAIL: $action does not pass $input to its build as $env_name"; exit 1; }
+  done
+done
+echo "ok: the packaging actions define package and working-directory alike"
 
 echo "all check-actions tests passed"

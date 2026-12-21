@@ -1,19 +1,27 @@
 #!/usr/bin/env bash
-# Renders the PKGBUILD for a release's binary tarballs, writes its .SRCINFO in
-# an Arch container, and checks the two agree with the release. Pushes nothing:
-# push.sh does that.
+# Renders the PKGBUILD for a release's binary tarballs and the AUR repository's
+# LICENSE, writes the .SRCINFO in an Arch container, and checks the PKGBUILD and
+# .SRCINFO agree with the release. Pushes nothing: push.sh does that.
 #
-# Inputs arrive through the environment (set by action.yml):
+# Inputs arrive through the environment (set by action.yml). An empty
+# metadata input takes the Cargo package's value (lib/crate-metadata.sh):
 #   INPUT_NAME         upstream name, as the release assets are named; the AUR
 #                      package is `<name>-bin`. Empty is the repository's name
+#   INPUT_PACKAGE      the Cargo package to read; empty is the name
+#   INPUT_WORKING_DIRECTORY  where `cargo metadata` runs; empty is "."
 #   INPUT_VERSION      package version; empty takes it from INPUT_TAG
 #   INPUT_TAG          the release tag, "vX.Y.Z"
-#   INPUT_DESCRIPTION  one-line description (generated PKGBUILD)
-#   INPUT_URL          homepage; empty is the repository's URL
-#   INPUT_LICENSE      whitespace-separated SPDX identifiers (generated)
-#   INPUT_MAINTAINER   the "# Maintainer:" header (generated)
+#   INPUT_DESCRIPTION  one-line description, used as given; empty is Cargo's
+#                      description with " (binary release)" added
+#   INPUT_URL          homepage; empty is Cargo's homepage, else its
+#                      repository, else the repository's URL
+#   INPUT_LICENSE      whitespace-separated SPDX identifiers; empty is Cargo's
+#                      license, split at OR
+#   INPUT_MAINTAINER   the "# Maintainer:" header, and the copyright holder of
+#                      the AUR repository's LICENSE; empty is Cargo's first
+#                      author
 #   INPUT_BINARIES     whitespace-separated binaries to install in /usr/bin;
-#                      empty is the package name
+#                      empty is Cargo's bin targets, else the name
 #   INPUT_DEPENDS      whitespace-separated run-time packages
 #   INPUT_OPTDEPENDS   one `package: reason` per line
 #   INPUT_COMPLETIONS  "true" installs `<name> --completions <shell>` output
@@ -24,7 +32,8 @@
 #                      x86_64 and/or aarch64
 #   INPUT_TEMPLATE     a repo's PKGBUILD-bin.in, used instead of generating one
 #   INPUT_FILES        whitespace-separated files that go beside the PKGBUILD
-#                      and into the AUR repository (LICENSE, an install= script)
+#                      and into the AUR repository (an install= script); never
+#                      a LICENSE, which this script writes
 #   INPUT_DRY_RUN      "true" marks a rehearsal (push.sh pushes nothing)
 #   INPUT_IMAGE        the Arch image .SRCINFO is written in
 #   GITHUB_REPOSITORY  owner/name of the repository the release is in
@@ -39,6 +48,8 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=lib.sh
 source "$here/lib.sh"
+# shellcheck source=../lib/crate-metadata.sh
+source "$here/../lib/crate-metadata.sh"
 
 fail() {
   echo "::error::$*"
@@ -46,6 +57,8 @@ fail() {
 }
 
 name=${INPUT_NAME:-}
+package=${INPUT_PACKAGE:-}
+working_directory=${INPUT_WORKING_DIRECTORY:-.}
 tag=${INPUT_TAG:-}
 version=${INPUT_VERSION:-}
 description=${INPUT_DESCRIPTION:-}
@@ -55,8 +68,8 @@ maintainer=${INPUT_MAINTAINER:-}
 binaries=${INPUT_BINARIES:-}
 depends=${INPUT_DEPENDS:-}
 optdepends=${INPUT_OPTDEPENDS:-}
-completions=${INPUT_COMPLETIONS:-false}
-man=${INPUT_MAN:-false}
+completions=${INPUT_COMPLETIONS:-}
+man=${INPUT_MAN:-}
 pkgrel=${INPUT_PKGREL:-1}
 asset_pattern=${INPUT_ASSET:-}
 arches=${INPUT_ARCHES:-}
@@ -69,9 +82,10 @@ base_url=${AUR_BIN_TEST_BASE_URL:-}
 
 normalize_lists arches license binaries depends
 
+# completions and man may be empty, for Cargo's value; dry_run never is.
 for flag in dry_run completions man; do
   case "${!flag}" in
-    true | false) ;;
+    true | false | '') ;;
     *) fail "${flag//_/-} must be 'true' or 'false', got '${!flag}'" ;;
   esac
 done
@@ -103,19 +117,46 @@ if [ "$dry_run" = false ] && [ "$version" != "${tag#v}" ]; then
   fail "version '${version}' is not the tag '${tag}' without its 'v'"
 fi
 
-if [ -z "$template" ]; then
-  [ -n "$url" ] || url="https://github.com/${repository}"
-  [ -n "$maintainer" ] || fail "maintainer is empty"
-  for field in description url maintainer; do
-    is_plain_text "${!field}" ||
-      fail "$field is empty or has a quote, \$, backtick, backslash or control character in it"
-  done
-  [ -n "$license" ] || fail "license is empty (needed unless template is set)"
-  [ -n "$binaries" ] || binaries=$name
+[ -z "$template" ] || [ -f "$template" ] || fail "template '${template}' does not exist"
+
+# What no input gives comes from the package's Cargo.toml: each value a
+# generated PKGBUILD uses, and each a template holds the placeholder of. The
+# maintainer is always needed, for the LICENSE.
+load_crate_metadata "${package:-$name}" "$working_directory" || exit 1
+check_crate_version "$tag" "$dry_run" || exit 1
+# uses <PLACEHOLDER>: success when the PKGBUILD will hold that value.
+uses() { [ -z "$template" ] || template_uses "$template" "$1"; }
+if uses DESCRIPTION; then
+  # The crate describes the program; the AUR package is its prebuilt binary.
+  # A description input is the caller's own and is used as given.
+  [ -n "$description" ] || [ -z "$CRATE_DESCRIPTION" ] ||
+    description="$CRATE_DESCRIPTION (binary release)"
+  from_crate description description "" description || exit 1
+  is_plain_text "$description" ||
+    fail "description has a quote, \$, backtick, backslash or control character in it"
+fi
+if uses HOMEPAGE; then
+  [ -n "$url" ] || url=${CRATE_HOMEPAGE:-https://github.com/${repository}}
+  is_plain_text "$url" || fail "url has a quote, \$, backtick, backslash or control character in it"
+fi
+from_crate maintainer maintainer "$CRATE_AUTHOR" authors || exit 1
+is_plain_text "$maintainer" ||
+  fail "maintainer has a quote, \$, backtick, backslash or control character in it"
+if uses LICENSE; then
+  resolve_license license || exit 1
   # Unquoted on purpose: whitespace-separated lists.
   for word in $license; do
     is_license_id "$word" || fail "license '${word}' is not an SPDX identifier"
   done
+fi
+
+if [ -z "$template" ]; then
+  [ -n "$binaries" ] || binaries=${CRATE_BINARIES:-$name}
+  [ -n "$depends" ] || depends=$CRATE_AUR_DEPENDS
+  [ -n "$optdepends" ] || optdepends=$CRATE_AUR_OPTDEPENDS
+  [ -n "$completions" ] || completions=${CRATE_COMPLETIONS:-false}
+  [ -n "$man" ] || man=${CRATE_MAN:-false}
+  # Unquoted on purpose: whitespace-separated lists.
   for word in $binaries; do
     is_word "$word" || fail "'${word}' is not a valid binary name"
   done
@@ -131,18 +172,18 @@ if [ -z "$template" ]; then
     is_plain_text "$entry" && [[ "$entry" != *"'"* ]] ||
       fail "optdepends entry '${entry}' has a quote, \$, backtick, backslash or control character in it"
   done <<<"$optdepends"
-elif [ ! -f "$template" ]; then
-  fail "template '${template}' does not exist"
 fi
 
-# Each file lands in the AUR repository under its own name.
-file_names=""
+# Each file lands in the AUR repository under its own name, beside the LICENSE
+# written below.
+file_names="LICENSE"
 for file in $files; do
   [ -f "$file" ] || fail "files: '${file}' is not a file"
   base=$(basename "$file")
   [[ "$base" =~ ^[A-Za-z0-9._+-]+$ ]] || fail "files: '${base}' is not a plain file name"
   case "$base" in
     PKGBUILD | .SRCINFO) fail "files: '${base}' would replace a generated file" ;;
+    LICENSE) fail "files: '${file}' is a LICENSE, and aur-bin now writes the AUR repository's LICENSE itself (0BSD, for the package sources); drop it from files" ;;
   esac
   case " $file_names " in
     *" $base "*) fail "files: two files are named '${base}'" ;;
@@ -192,10 +233,18 @@ if [ -n "$template" ]; then
     grep -qF "{SHA256_${arch^^}}" "$template" ||
       fail "template ${template} has no {SHA256_${arch^^}}, but arches lists ${arch}"
   done
-  render_template "$template" "$version" "$checksums" >"$scratch/in/PKGBUILD"
-  if ! unfilled=$(unfilled_placeholders "$scratch/in/PKGBUILD"); then
+  render_template "$template" "$version" "$checksums" >"$scratch/versioned"
+  read -r -d '' -a words <<<"$license" || true
+  fill_placeholders "$scratch/versioned" NAME="$name" DESCRIPTION="$description" \
+    LICENSE="$(quoted_words "${words[@]}")" HOMEPAGE="$url" MAINTAINER="$maintainer" \
+    >"$scratch/in/PKGBUILD"
+  # What the template leaves unfilled, with the metadata placeholders blanked:
+  # a value holding a {PLACEHOLDER} is the caller's text, not the template's.
+  fill_placeholders "$scratch/versioned" NAME= DESCRIPTION= LICENSE= HOMEPAGE= MAINTAINER= \
+    >"$scratch/template-left"
+  if ! unfilled=$(unfilled_placeholders "$scratch/template-left"); then
     echo "$unfilled"
-    fail "unfilled placeholder in ${template}; only {VERSION} and {SHA256_<ARCH>} for each of arches (${arches}) are filled"
+    fail "unfilled placeholder in ${template}; only {VERSION}, {SHA256_<ARCH>} for each of arches (${arches}), {NAME}, {DESCRIPTION}, {LICENSE}, {HOMEPAGE} and {MAINTAINER} are filled"
   fi
 else
   render_generated "$name" "$version" "$pkgrel" "$maintainer" "$description" "$url" \
@@ -205,6 +254,7 @@ fi
 for file in $files; do
   cp "$file" "$scratch/in/"
 done
+render_aur_license "$maintainer" >"$scratch/in/LICENSE"
 echo "::group::PKGBUILD"
 cat "$scratch/in/PKGBUILD"
 echo "::endgroup::"
@@ -242,7 +292,7 @@ done
 
 out_dir="${RUNNER_TEMP:-$PWD}/aur-bin-out/${pkgname}"
 mkdir -p "$out_dir"
-cp "$scratch/in/PKGBUILD" "$srcinfo" "$out_dir/"
+cp "$scratch/in/PKGBUILD" "$scratch/in/LICENSE" "$srcinfo" "$out_dir/"
 for file in $files; do
   cp "$file" "$out_dir/"
 done

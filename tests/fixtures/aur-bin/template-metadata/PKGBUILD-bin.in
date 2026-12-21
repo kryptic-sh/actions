@@ -1,0 +1,20 @@
+# Maintainer: {MAINTAINER}
+pkgname={NAME}-bin
+_pkgname={NAME}
+pkgver={VERSION}
+pkgrel=1
+pkgdesc="{DESCRIPTION}"
+arch=('x86_64' 'aarch64')
+url="{HOMEPAGE}"
+license=({LICENSE})
+provides=("$_pkgname=$pkgver")
+conflicts=("$_pkgname")
+
+source_x86_64=("fixtool-v${pkgver}-x86_64-unknown-linux-gnu.tar.gz::https://github.com/kryptic-sh/actions/releases/download/v${pkgver}/fixtool-v${pkgver}-x86_64-unknown-linux-gnu.tar.gz")
+source_aarch64=("fixtool-v${pkgver}-aarch64-unknown-linux-gnu.tar.gz::https://github.com/kryptic-sh/actions/releases/download/v${pkgver}/fixtool-v${pkgver}-aarch64-unknown-linux-gnu.tar.gz")
+sha256sums_x86_64=('{SHA256_X86_64}')
+sha256sums_aarch64=('{SHA256_AARCH64}')
+
+package() {
+    install -Dm755 "$srcdir/fixtool" "$pkgdir/usr/bin/fixtool"
+}

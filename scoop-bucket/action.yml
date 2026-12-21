@@ -17,10 +17,23 @@ inputs:
       Default is the repository's name.
     required: false
     default: ''
+  package:
+    description: >-
+      The Cargo package whose metadata fills what no input gives: a member of
+      the workspace in working-directory. Default is the name input.
+    required: false
+    default: ''
+  working-directory:
+    description: >-
+      Directory `cargo metadata` runs in, a directory of the workspace that
+      holds the package.
+    required: false
+    default: '.'
   version:
     description: >-
       Manifest version, digits and letters with . _ and + (no hyphen). Default
-      is the tag without its v. A real run requires it to match the tag. The
+      is the tag without its v. A real run requires it to match the tag, and the
+      package's Cargo version to be the tag without its v. The
       release read is always `v<version>`: a dry run whose `version` is not the
       tag's reads the release of `version`, not of the tag.
     required: false
@@ -30,33 +43,40 @@ inputs:
     required: false
     default: ${{ github.ref_name }}
   description:
-    description: One-line description. Required unless template is set.
+    description: >-
+      One-line description. Default is the package's Cargo description.
     required: false
     default: ''
   homepage:
-    description: Manifest homepage. Default is the repository's URL.
+    description: >-
+      Manifest homepage. Default is the package's Cargo homepage, else its
+      repository, else the repository's URL.
     required: false
     default: ''
   license:
     description: >-
       Whitespace-separated SPDX identifiers; several are written joined with
-      `|`, Scoop's "any of". Required unless template is set.
+      `|`, Scoop's "any of". Default is the package's Cargo license, its OR
+      alternatives.
     required: false
     default: ''
   binaries:
     description: >-
       Whitespace-separated binaries in the zip to put on the PATH, without
-      `.exe`. Default is the manifest name.
+      `.exe`. Default is the package's bin targets, else the manifest name.
     required: false
     default: ''
   depends:
     description: >-
       Whitespace-separated Scoop packages to install first, `name` or
-      `bucket/name`. Default is none.
+      `bucket/name`. Default is the package's
+      `[package.metadata.kryptic.scoop]` depends, else none.
     required: false
     default: ''
   notes:
-    description: One line shown after installing. Default is none.
+    description: >-
+      One line shown after installing. Default is the package's
+      `[package.metadata.kryptic.scoop]` notes, else none.
     required: false
     default: ''
   asset:
@@ -77,7 +97,9 @@ inputs:
     description: >-
       Path of a repo's manifest template, used instead of generating a manifest.
       {VERSION} and a {SHA256_X86_64_WINDOWS} or {SHA256_AARCH64_WINDOWS} for
-      each of targets are filled in; any other {PLACEHOLDER} fails the action.
+      each of targets are filled in, and {NAME}, {DESCRIPTION}, {LICENSE} and
+      {HOMEPAGE} from the same values a generated manifest uses, escaped for a
+      JSON string; any other {PLACEHOLDER} fails the action.
     required: false
     default: ''
   dry-run:
@@ -116,6 +138,8 @@ runs:
       shell: bash
       env:
         INPUT_NAME: ${{ inputs.name }}
+        INPUT_PACKAGE: ${{ inputs.package }}
+        INPUT_WORKING_DIRECTORY: ${{ inputs.working-directory }}
         INPUT_VERSION: ${{ inputs.version }}
         INPUT_TAG: ${{ inputs.tag }}
         INPUT_DESCRIPTION: ${{ inputs.description }}

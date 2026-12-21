@@ -5,6 +5,14 @@
 # shellcheck source=../lib/package-checks.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/package-checks.sh"
 
+# The longest pkgdesc abuild accepts.
+APK_DESCRIPTION_MAX=128
+
+# A pkgdesc abuild accepts the length of.
+fits_apk_description() {
+  [ "${#1}" -le "$APK_DESCRIPTION_MAX" ]
+}
+
 # The one asset naming convention every caller's release uses.
 asset_name() {
   printf '%s-v%s-x86_64-unknown-linux-musl.tar.gz\n' "$1" "$2"

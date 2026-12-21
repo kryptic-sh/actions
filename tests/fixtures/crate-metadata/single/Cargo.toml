@@ -1,0 +1,8 @@
+[package]
+name = "fixtool"
+version = "1.0.0"
+edition = "2024"
+description = "Fixture tool for the kryptic-sh actions"
+license = "MIT"
+authors = ["Fixture <fixture@example.com>"]
+publish = false

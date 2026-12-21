@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
-# Tests alpine-apk: its helpers, its refusals, and a real build and install of
-# a fixture tarball on two Alpine versions, the action's default image and the
-# older one in tests/fixtures/alpine-apk/old-image (abuild 3.17), from a
-# generated and from a template APKBUILD. The upload runs against a `gh` shim.
-# Needs docker and network (the container installs alpine-sdk).
+# Tests alpine-apk: its helpers, its refusals, the metadata read from the
+# fixture crates in tests/fixtures/crate-metadata, and a real build and install
+# of a fixture tarball on two Alpine versions, the action's default image and
+# the older one in tests/fixtures/alpine-apk/old-image (abuild 3.17), from a
+# generated and from a template APKBUILD, and on the default image from one
+# generated from Cargo alone. The upload runs against a `gh` shim.
+# Needs docker, network (the container installs alpine-sdk), cargo and jq.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 action="$root/alpine-apk"
 fixtures="$root/tests/fixtures/alpine-apk"
+crates="$root/tests/fixtures/crate-metadata"
 scratch=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/alpine-apk-test.XXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
 out="$scratch/out.log"
@@ -127,7 +130,8 @@ echo "ok: tmxr's generated APKBUILD installs the files of its template"
 mkdir "$scratch/cwd" "$scratch/bin"
 "$fixtures/make-tarball.sh" "$scratch/fixture.tar.gz"
 run_script() {
-  (cd "$scratch/cwd" && env PATH="$scratch/bin:$PATH" INPUT_NAME=fixtool INPUT_TAG=v1.0.0 \
+  (cd "$scratch/cwd" && env PATH="$scratch/bin:$PATH" INPUT_NAME=fixtool \
+    INPUT_WORKING_DIRECTORY="$crates/single" INPUT_TAG=v1.0.0 \
     INPUT_DESCRIPTION="fixture" INPUT_LICENSE=MIT \
     INPUT_MAINTAINER="mxaddict <mxaddict@kryptic.sh>" INPUT_IMAGE="$default_image" \
     GITHUB_REPOSITORY=o/fixtool GH_TOKEN=fake "$@" bash "$action/build.sh") >"$out" 2>&1
@@ -163,9 +167,27 @@ expect_fail "dry run with no tag and no version" "set version" INPUT_DRY_RUN=tru
 expect_fail "missing template" "template '$scratch/nope.in' does not exist" INPUT_DRY_RUN=true INPUT_TARBALL="$scratch/fixture.tar.gz" INPUT_TEMPLATE="$scratch/nope.in"
 expect_fail "bad dry-run flag" "dry-run must be 'true' or 'false'" INPUT_DRY_RUN=yes
 expect_fail "bad completions flag" "completions must be 'true' or 'false'" INPUT_COMPLETIONS=1
-expect_fail "empty description" "description" INPUT_DESCRIPTION=
+# The bare fixture crate has no description, authors or license.
+bare=("INPUT_WORKING_DIRECTORY=$crates/workspace" INPUT_PACKAGE=bare)
+expect_fail "no description in the input or Cargo" \
+  "description is not set: pass the description input, or add \`description\` to bare's Cargo.toml" \
+  "${bare[@]}" INPUT_DESCRIPTION=
 expect_fail "description with a dollar" "description" $'INPUT_DESCRIPTION=a $(b)'
-expect_fail "empty maintainer" "maintainer" INPUT_MAINTAINER=
+long=$(printf 'x%.0s' $(seq 129))
+expect_fail "a description longer than abuild's" "description is 129 characters, more than Alpine's 128" \
+  "INPUT_DESCRIPTION=$long"
+expect_fail "no maintainer in the input or Cargo" \
+  "maintainer is not set: pass the maintainer input, or add \`authors\` to bare's Cargo.toml" \
+  "${bare[@]}" INPUT_MAINTAINER=
+expect_fail "no license in the input or Cargo" \
+  "license is not set: pass the license input, or add \`license\` to bare's Cargo.toml" \
+  "${bare[@]}" INPUT_LICENSE=
+expect_fail "a license file and no license" "has only \`license-file\`" \
+  "INPUT_WORKING_DIRECTORY=$crates/workspace" INPUT_PACKAGE=license-file INPUT_LICENSE=
+expect_fail "a package that is not in the workspace" "package 'nope' is not a member of the workspace" \
+  INPUT_PACKAGE=nope
+expect_fail "a real run whose Cargo version is not the tag's" \
+  "fixtool's Cargo.toml has version '1.0.0', not the tag 'v2.0.0' without its 'v'" INPUT_TAG=v2.0.0
 expect_fail "maintainer with a newline" "maintainer" $'INPUT_MAINTAINER=a\nb'
 expect_fail "maintainer with a dollar" "maintainer" $'INPUT_MAINTAINER=a $(cmd)'
 expect_fail "binary with a slash" "not a valid package or binary name" INPUT_BINARIES=../x
@@ -174,15 +196,63 @@ expect_fail "unfilled template placeholder" "unfilled placeholder" INPUT_DRY_RUN
 echo "ok: no refusal started a container"
 # A container that succeeds and builds nothing is an error, not one package.
 printf '#!/usr/bin/env bash\nexit 0\n' >"$scratch/bin/docker"
-expect_fail "a build that produced no .apk" "expected one .apk from the build, found 0" INPUT_DRY_RUN=true INPUT_TARBALL="$scratch/fixture.tar.gz"
+dry=(INPUT_DRY_RUN=true INPUT_TARBALL="$scratch/fixture.tar.gz")
+expect_fail "a build that produced no .apk" "expected one .apk from the build, found 0" "${dry[@]}"
+# A dry run on another release warns and goes on.
+expect_fail "a dry run whose Cargo version is not the tag's" \
+  "::warning::fixtool's Cargo.toml has version '1.0.0', not the tag 'v2.0.0'" "${dry[@]}" INPUT_TAG=v2.0.0
+grep -qF "found 0" "$out" || fail "the dry run stopped at the version"
+# A template needs only the values it holds.
+expect_fail "a template without the missing values' placeholders" "found 0" "${dry[@]}" \
+  "${bare[@]}" INPUT_DESCRIPTION= INPUT_LICENSE= INPUT_MAINTAINER= INPUT_TEMPLATE="$fixtures/template/APKBUILD.in"
+expect_fail "a template with a description placeholder, and no description" "description is not set" \
+  "${dry[@]}" "${bare[@]}" INPUT_DESCRIPTION= INPUT_TEMPLATE="$fixtures/template-metadata/APKBUILD.in"
+# The metadata placeholders, and the generated APKBUILD, hold the inputs where
+# given and Cargo's values otherwise. The log shows the APKBUILD the container
+# would have read.
+apkbuild_of_log() { sed -n '/^::group::APKBUILD$/,/^::endgroup::$/p' "$out"; }
+has_line() { grep -qxF -- "$2" "$1" || fail "$(basename "$1") lacks the line: $2"; }
+from_cargo=("INPUT_WORKING_DIRECTORY=$crates/workspace" INPUT_DESCRIPTION= INPUT_LICENSE= INPUT_MAINTAINER=)
+for source in template generated; do
+  template=()
+  [ "$source" = generated ] || template=(INPUT_TEMPLATE="$fixtures/template-metadata/APKBUILD.in")
+  expect_fail "a ${source} APKBUILD's metadata, from Cargo" "found 0" "${dry[@]}" "${from_cargo[@]}" "${template[@]}"
+  apkbuild_of_log >"$scratch/filled"
+  has_line "$scratch/filled" '# Maintainer: Fixture Maintainer <maintainer@example.com>'
+  has_line "$scratch/filled" 'pkgname=fixtool'
+  has_line "$scratch/filled" 'pkgdesc="Fixture tool for the kryptic-sh actions, read from Cargo"'
+  has_line "$scratch/filled" 'url="https://www.kryptic.sh/projects/fixtool/"'
+  has_line "$scratch/filled" 'license="MIT OR Apache-2.0"'
+  if [ "$source" = generated ]; then
+    has_line "$scratch/filled" 'depends="tzdata"'
+    has_line "$scratch/filled" $'\tinstall -Dm755 "$srcdir/fixtool-extra" "$pkgdir/usr/bin/fixtool-extra"'
+    has_line "$scratch/filled" $'\t"$srcdir/fixtool" --completions zsh >"$srcdir/completions.zsh"'
+    has_line "$scratch/filled" $'\t"$srcdir/fixtool" --man >"$srcdir/man.1"'
+  fi
+  echo "ok: a ${source} APKBUILD holds Cargo's values"
+  expect_fail "a ${source} APKBUILD's metadata, from the inputs" "found 0" "${dry[@]}" \
+    "INPUT_WORKING_DIRECTORY=$crates/workspace" "INPUT_DESCRIPTION=Given & kept / as is {MAINTAINER} {OTHER}" \
+    "INPUT_LICENSE=MIT AND Apache-2.0" INPUT_URL=https://x.invalid/ "${template[@]}"
+  apkbuild_of_log >"$scratch/filled"
+  has_line "$scratch/filled" '# Maintainer: mxaddict <mxaddict@kryptic.sh>'
+  has_line "$scratch/filled" 'pkgdesc="Given & kept / as is {MAINTAINER} {OTHER}"'
+  has_line "$scratch/filled" 'url="https://x.invalid/"'
+  has_line "$scratch/filled" 'license="MIT AND Apache-2.0"'
+  echo "ok: a ${source} APKBUILD holds the inputs, as given"
+done
 rm "$scratch/bin/docker"
 
 # --- real builds ---
-# build_mode <image> <generated|template>: dry run, then install and check.
+# build_mode <image> <generated|template|cargo>: dry run, then install and
+# check.
 build_mode() {
   local image="$1" mode="$2" want
   rm -rf "$scratch/cwd" && mkdir "$scratch/cwd"
-  if [ "$mode" = generated ]; then
+  if [ "$mode" = cargo ]; then
+    # No metadata input at all: everything from the workspace fixture crate.
+    run_script INPUT_DRY_RUN=true INPUT_TARBALL="$scratch/fixture.tar.gz" INPUT_IMAGE="$image" \
+      "${from_cargo[@]}" GITHUB_OUTPUT="$scratch/outputs" || fail "${mode} build on ${image}"
+  elif [ "$mode" = generated ]; then
     run_script INPUT_DRY_RUN=true INPUT_TARBALL="$scratch/fixture.tar.gz" INPUT_IMAGE="$image" \
       INPUT_BINARIES="fixtool fixtool-extra" INPUT_COMPLETIONS=true INPUT_MAN=true \
       INPUT_DEPENDS=tzdata GITHUB_OUTPUT="$scratch/outputs" || fail "${mode} build on ${image}"
@@ -207,6 +277,7 @@ for image in "$default_image" "$old_image"; do
     build_mode "$image" "$mode"
   done
 done
+build_mode "$default_image" cargo
 # A dry run uploads nothing and never reaches the network for the asset.
 [ ! -e "$scratch/gh-calls" ] || fail "a dry run called gh"
 

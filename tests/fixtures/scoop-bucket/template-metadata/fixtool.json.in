@@ -1,0 +1,13 @@
+{
+  "version": "{VERSION}",
+  "description": "{DESCRIPTION}",
+  "homepage": "{HOMEPAGE}",
+  "license": "{LICENSE}",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/kryptic-sh/actions/releases/download/v{VERSION}/fixtool-v{VERSION}-x86_64-pc-windows-msvc.zip",
+      "hash": "{SHA256_X86_64_WINDOWS}"
+    }
+  },
+  "bin": "{NAME}.exe"
+}

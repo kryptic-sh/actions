@@ -6,8 +6,11 @@ Fixtures for the aur-bin action and `tests/aur-bin.sh`.
   the fixture package `fixtool`. Version 1.0.0 is complete; 2.0.0 has an empty
   x86_64 checksum, 3.0.0 one that is an error page, and 5.0.0 has no aarch64
   checksum at all, as an x86_64-only release has none.
-- `template/` is a repo's `PKGBUILD-bin.in` with its `install=` script, and
-  `LICENSE` for the `files` input.
+- `template/` is a repo's `PKGBUILD-bin.in` with its `install=` script, and a
+  `LICENSE` the `files` input must refuse: the action writes the AUR
+  repository's `LICENSE` itself.
+- `template-metadata/` is a template holding the metadata placeholders,
+  `{NAME}`, `{DESCRIPTION}`, `{LICENSE}`, `{HOMEPAGE}` and `{MAINTAINER}`.
 - `template-x86_64/` is a template for an x86_64-only release.
 - `template-bad/`, `template-stale/`, `template-nosum/`, `template-badname/`,
   `template-archmismatch/`, `template-wrongsource/`, `template-split/` and

@@ -12,6 +12,8 @@ Fixtures for the scoop-bucket action and `tests/scoop-bucket.sh`.
 - `template/` is a repo's manifest template for the x86_64 target, with a
   `shortcuts` entry the generated mode has no input for. `template-all/` is one
   for both targets.
+- `template-metadata/` is a template for the x86_64 target holding the metadata
+  placeholders, `{NAME}`, `{DESCRIPTION}`, `{LICENSE}` and `{HOMEPAGE}`.
 - `template-bad/`, `template-badjson/`, `template-array/`, `template-nobin/`,
   `template-nolicense/`, `template-stale/`, `template-wrongurl/`,
   `template-swapped/`, `template-nosum/`, `template-missingarch/`,
