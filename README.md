@@ -265,7 +265,7 @@ alpine:
   permissions:
     contents: write
   steps:
-    - uses: kryptic-sh/actions/alpine-apk@v0.6.4
+    - uses: kryptic-sh/actions/alpine-apk@v0.7.0
       with:
         description: A tmux-style terminal multiplexer
         license: MIT
@@ -394,7 +394,7 @@ aur:
   if: ${{ !contains(github.ref_name, '-') }}
   steps:
     - uses: actions/checkout@v7
-    - uses: kryptic-sh/actions/aur-bin@v0.6.4
+    - uses: kryptic-sh/actions/aur-bin@v0.7.0
       with:
         ssh-key: ${{ secrets.AUR_SSH_KEY }}
         description:
@@ -563,7 +563,7 @@ brew:
   environment: release
   if: ${{ !contains(github.ref_name, '-') }}
   steps:
-    - uses: kryptic-sh/actions/brew-tap@v0.6.4
+    - uses: kryptic-sh/actions/brew-tap@v0.7.0
       with:
         ssh-key: ${{ secrets.BREW_SSH_KEY }}
         description:
@@ -710,7 +710,7 @@ scoop:
   environment: release
   if: ${{ !contains(github.ref_name, '-') }}
   steps:
-    - uses: kryptic-sh/actions/scoop-bucket@v0.6.4
+    - uses: kryptic-sh/actions/scoop-bucket@v0.7.0
       with:
         ssh-key: ${{ secrets.SCOOP_SSH_KEY }}
         description:
@@ -781,9 +781,9 @@ deps:
     - uses: actions/checkout@<sha> # vX.Y.Z
       with:
         persist-credentials: false
-    - uses: kryptic-sh/actions/cargo-deny@v0.6.4
-    - uses: kryptic-sh/actions/cargo-audit@v0.6.4
-    - uses: kryptic-sh/actions/machete@v0.6.4
+    - uses: kryptic-sh/actions/cargo-deny@v0.7.0
+    - uses: kryptic-sh/actions/cargo-audit@v0.7.0
+    - uses: kryptic-sh/actions/machete@v0.7.0
 ```
 
 The check actions, `miri` and the packaging actions call the scripts in `lib/`
@@ -881,7 +881,7 @@ clippy:
     - uses: actions/checkout@<sha> # vX.Y.Z
       with:
         persist-credentials: false
-    - uses: kryptic-sh/actions/rust-setup@v0.6.4
+    - uses: kryptic-sh/actions/rust-setup@v0.7.0
       with:
         components: clippy
     - run: cargo clippy --all-targets --locked -- -D warnings
@@ -949,7 +949,7 @@ miri:
     - uses: actions/checkout@<sha> # vX.Y.Z
       with:
         persist-credentials: false
-    - uses: kryptic-sh/actions/miri@v0.6.4
+    - uses: kryptic-sh/actions/miri@v0.7.0
       with:
         miriflags: -Zmiri-disable-isolation
         tests: |
@@ -972,7 +972,7 @@ ci-result:
   runs-on: ubuntu-latest
   timeout-minutes: 5
   steps:
-    - uses: kryptic-sh/actions/ci-verdict@v0.6.4
+    - uses: kryptic-sh/actions/ci-verdict@v0.7.0
       with:
         needs: ${{ toJSON(needs) }}
 ```
@@ -1033,12 +1033,12 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@<sha> # vX.Y.Z
-      - uses: kryptic-sh/actions/github-release@v0.6.4
+      - uses: kryptic-sh/actions/github-release@v0.7.0
         with:
           files: |
             dist/*.tar.gz
             dist/SHA256SUMS
-      - uses: kryptic-sh/actions/crates-publish@v0.6.4
+      - uses: kryptic-sh/actions/crates-publish@v0.7.0
         with:
           token: ${{ secrets.CARGO_REGISTRY_TOKEN }}
 ```
@@ -1060,7 +1060,7 @@ rehearse-release:
     contents: read
   steps:
     - uses: actions/checkout@<sha> # vX.Y.Z
-    - uses: kryptic-sh/actions/crates-publish@v0.6.4
+    - uses: kryptic-sh/actions/crates-publish@v0.7.0
       with:
         dry-run: 'true'
 ```

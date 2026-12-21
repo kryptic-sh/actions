@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-22
+
 ### Added
 
 - `brew-tap`: `targets` may be `aarch64-apple-darwin` alone (macOS for Apple
@@ -18,11 +20,6 @@ and this project adheres to
   architectures of each OS it names, so an Intel-only list, a Linux list with
   one architecture and `aarch64-apple-darwin` beside the Linux targets are
   refused.
-- `brew-tap`: a template holding a `{SHA256_<ARCH>_<OS>}` placeholder for a
-  target `targets` does not list now fails naming the placeholder and the
-  target, instead of as an unfilled placeholder, and a formula with a `url` for
-  an unlisted target's asset fails naming that target, instead of on the count
-  of `url` and `sha256` pairs.
 
 ### Changed
 
@@ -33,6 +30,11 @@ and this project adheres to
   that passes both already is unchanged. A template still holding
   `{SHA256_X86_64_DARWIN}` fails under the new default with
   `has {SHA256_X86_64_DARWIN}, but targets does not list x86_64-apple-darwin`.
+- `brew-tap`: a template holding a `{SHA256_<ARCH>_<OS>}` placeholder for a
+  target `targets` does not list now fails naming the placeholder and the
+  target, instead of as an unfilled placeholder, and a formula with a `url` for
+  an unlisted target's asset fails naming that target, instead of on the count
+  of `url` and `sha256` pairs.
 
 ## [0.6.4] - 2026-12-17
 
@@ -374,7 +376,8 @@ and this project adheres to
   not expanded), `token` (default `github.token`, needs contents write),
   `overwrite`, `dry-run` (print the body and file list, create nothing).
 
-[Unreleased]: https://github.com/kryptic-sh/actions/compare/v0.6.4...HEAD
+[Unreleased]: https://github.com/kryptic-sh/actions/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/kryptic-sh/actions/compare/v0.6.4...v0.7.0
 [0.6.4]: https://github.com/kryptic-sh/actions/compare/v0.6.3...v0.6.4
 [0.6.3]: https://github.com/kryptic-sh/actions/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/kryptic-sh/actions/compare/v0.6.1...v0.6.2
