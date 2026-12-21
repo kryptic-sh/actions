@@ -48,6 +48,13 @@ item ships, delete it here rather than marking it done (`CHANGELOG.md` and
 
 ## Decisions and deferred work
 
+- **The brew-tap README's per-repo migration notes are stale.** (2026-12-22.)
+  The "Generated" and "Template" bullets in the brew-tap section, and the notes
+  near them, still say gatr's, hudr's and grft's templates use `on_arm` and
+  `on_intel` and must move to the `if Hardware::CPU.arm?` layout. All three are
+  arm-only since the Intel macOS drop (one url outside any branch), and the
+  repos are moving their channel values to Cargo in the v0.8.0 repin. Rewrite or
+  drop those notes once the repins land, so they describe the repos as they are.
 - **Tag pins are trusted, not enforced.** Callers pin `kryptic-sh/actions` by
   exact tag (the owner's decision), so a re-pointed tag here would reach a
   caller's `publish-crates` job, which holds `CARGO_REGISTRY_TOKEN`, and the
