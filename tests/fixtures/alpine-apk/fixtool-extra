@@ -1,2 +1,9 @@
 #!/bin/sh
-echo "fixtool-extra ok"
+# The fixture release's second binary, with completions and man pages of its
+# own.
+case "${1:-}" in
+  --completions) echo "complete fixtool-extra ${2:-}" ;;
+  --man) printf '.TH FIXTOOL-EXTRA 1\n.SH NAME\nfixtool-extra\n' ;;
+  --man-dir) printf '.TH FIXTOOL-EXTRA 1\n.SH NAME\nfixtool-extra\n' >"$2/fixtool-extra.1" ;;
+  *) echo "fixtool-extra ok" ;;
+esac

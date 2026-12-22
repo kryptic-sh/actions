@@ -49,7 +49,8 @@ check_eq "the homepage, over the repository" "$CRATE_HOMEPAGE" "https://www.kryp
 check_eq "the first of inherited authors" "$CRATE_AUTHOR" "Fixture Maintainer <maintainer@example.com>"
 check_eq "every bin target, in order" "$CRATE_BINARIES" "fixtool fixtool-extra"
 check_eq "completions from the table" "$CRATE_COMPLETIONS" true
-check_eq "man from the table" "$CRATE_MAN" true
+check_eq "man from the table" "$CRATE_MAN" dir
+check_eq "the doc binaries" "$CRATE_DOC_BINARIES" "fixtool fixtool-extra"
 check_eq "the AUR depends" "$CRATE_AUR_DEPENDS" glibc
 check_eq "the AUR optdepends, one per line" "$CRATE_AUR_OPTDEPENDS" \
   $'vulkan-driver: a Vulkan driver\nwl-clipboard: copying on Wayland'
@@ -71,6 +72,7 @@ check_eq "no homepage and no repository" "$CRATE_HOMEPAGE" ""
 check_eq "a single crate's bin target" "$CRATE_BINARIES" fixtool
 check_eq "no table, no completions" "$CRATE_COMPLETIONS" ""
 check_eq "no table, no man" "$CRATE_MAN" ""
+check_eq "no table, no doc binaries" "$CRATE_DOC_BINARIES" ""
 check_eq "no table, no depends" "$CRATE_AUR_DEPENDS" ""
 # Nothing is left over from the package read before.
 check_eq "no table, no Homebrew description" "$CRATE_BREW_DESCRIPTION" ""
@@ -226,8 +228,14 @@ table "an unknown key in a section" "unknown key package.metadata.kryptic.aur.de
   $'[package.metadata.kryptic.aur]\ndepend = ["glibc"]'
 table "an unknown section" "unknown key package.metadata.kryptic.deb" \
   $'[package.metadata.kryptic.deb]\ndepends = ["libc6"]'
-table "a flag that is a string" "package.metadata.kryptic.man must be true or false" \
+table "a flag that is a string" "package.metadata.kryptic.completions must be true or false" \
+  $'[package.metadata.kryptic]\ncompletions = "true"'
+table "completions with man's third value" "package.metadata.kryptic.completions must be true or false" \
+  $'[package.metadata.kryptic]\ncompletions = "dir"'
+table "a man that is another string" 'package.metadata.kryptic.man must be true, false or "dir"' \
   $'[package.metadata.kryptic]\nman = "true"'
+table "doc-binaries that is a string" "package.metadata.kryptic.doc-binaries must be an array of strings without whitespace" \
+  $'[package.metadata.kryptic]\ndoc-binaries = "fixtool"'
 table "depends that is a string" "package.metadata.kryptic.alpine.depends must be an array of strings without whitespace" \
   $'[package.metadata.kryptic.alpine]\ndepends = "tzdata"'
 table "depends with a space in one" "package.metadata.kryptic.scoop.depends must be an array of strings without whitespace" \
@@ -245,11 +253,16 @@ table "a table that is a value" "package.metadata.kryptic must be a table" \
 # Every problem is named, not only the first.
 crate "$scratch/two" $'[package.metadata.kryptic]\nman = 1\ncompletion = true'
 refused "two problems" "unknown key package.metadata.kryptic.completion" load_crate_metadata fixtool "$scratch/two"
-grep -qF "package.metadata.kryptic.man must be true or false" "$out" || fail "the second problem was not named"
+grep -qF 'package.metadata.kryptic.man must be true, false or "dir"' "$out" || fail "the second problem was not named"
 # Other tools' tables, and false flags, are fine.
 crate "$scratch/others" $'[package.metadata.docs.rs]\nall-features = true\n[package.metadata.kryptic]\ncompletions = false'
 load fixtool "$scratch/others"
 check_eq "a false flag is read, not dropped" "$CRATE_COMPLETIONS" false
 check_eq "an unset flag stays empty" "$CRATE_MAN" ""
+for man in true false; do
+  crate "$scratch/man-$man" $'[package.metadata.kryptic]\nman = '"$man"
+  load fixtool "$scratch/man-$man"
+  check_eq "man = $man" "$CRATE_MAN" "$man"
+done
 
 echo "all crate-metadata tests passed"

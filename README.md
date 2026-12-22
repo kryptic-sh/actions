@@ -211,6 +211,7 @@ value Cargo has. The values:
 | `url` / `homepage`       | `homepage`, else `repository` without a trailing `.git`, else the GitHub URL  | all four                                |
 | `binaries`               | the package's bin targets, else the name                                      | all four                                |
 | `completions`, `man`     | `[package.metadata.kryptic]` `completions`, `man`, else `false`               | `aur-bin`, `alpine-apk`, `brew-tap`     |
+| `doc-binaries`           | `[package.metadata.kryptic]` `doc-binaries`, else the name                    | `aur-bin`, `alpine-apk`, `brew-tap`     |
 | `depends`                | `[package.metadata.kryptic.<aur, alpine or scoop>]` `depends`, else none      | `aur-bin`, `alpine-apk`, `scoop-bucket` |
 | `optdepends`             | `[package.metadata.kryptic.aur]` `optdepends`, one entry per line, else none  | `aur-bin`                               |
 | `notes`                  | `[package.metadata.kryptic.scoop]` `notes`, else none                         | `scoop-bucket`                          |
@@ -247,8 +248,9 @@ silently ignored:
 
 ```toml
 [package.metadata.kryptic]
-completions = true # `<name> --completions bash|zsh|fish`
-man = true # `<name> --man`
+completions = true # `<binary> --completions bash|zsh|fish`
+man = "dir" # `<binary> --man-dir <DIR>`, every page; true is `<binary> --man`, one page
+doc-binaries = ["tmxr"] # the binaries those two run; default: the name
 
 [package.metadata.kryptic.aur]
 depends = ["glibc"]
@@ -266,8 +268,39 @@ notes = "Enable PowerShell completions: add 'tmxr --completions powershell | Out
 description = "Tmux-style terminal multiplexer"
 ```
 
-`completions` and `man` are read by `scoop-bucket` too and ignored there: Scoop
-installs no completions.
+`completions`, `man` and `doc-binaries` are read by `scoop-bucket` too and
+ignored there: Scoop installs no completions. A release of these actions older
+than a key refuses it, so a repo moves the pins of all four before it, or in the
+same commit as it, sets `man = "dir"` or `doc-binaries`.
+
+### Completions and man pages
+
+`aur-bin`, `alpine-apk` and `brew-tap` install what the packaged binaries write
+about themselves, when the package is built, in generated mode (a template
+carries its own lines):
+
+- **`completions: true`** runs `<binary> --completions bash|zsh|fish` and
+  installs each output as that shell's completions.
+- **`man: true`** runs `<binary> --man` and installs its output as
+  `man1/<binary>.1`: one page, for a binary with no subcommands.
+- **`man: dir`** runs `<binary> --man-dir <DIR>` on an empty directory that
+  exists, and installs every page the binary writes there, whatever their names
+  and number, each in the section its name ends in: `tool.1` and `tool-run.1` in
+  `man1`, `tool.5` in `man5`. That is what clap_mangen's `generate_to` writes, a
+  page per subcommand.
+- **`doc-binaries`** lists the binaries those run, each with completions and
+  pages of its own; the default is the one called `<name>`. Each must be among
+  `binaries`, or the action fails, as it does for one listed twice.
+
+The package build fails, rather than install a file that is empty or not a page,
+when a command fails or exits 0 with no output, and when `--man-dir` writes no
+`<binary>.1`, an empty page, or anything that is not a regular file named
+`<page>.<1-9>` (a `README`, a hidden file, a directory, a link). It also fails
+when two of `doc-binaries` write a page of the same name: a binary `tool` with a
+subcommand `sync` writes `tool-sync.1`, and so does a binary `tool-sync`, so one
+of them has to leave its page out. `alpine-apk` builds the package in the
+release job and fails there; the PKGBUILD and the formula run on the user's
+machine, so check a release's binaries before publishing those two.
 
 ## alpine-apk
 
@@ -282,15 +315,16 @@ keys and the built package are found by search, not assumed, so abuild 3.17 and
 3.18 both work.
 
 - **Generated APKBUILD** (the default): from `name`, `version`, `description`,
-  `url`, `license`, `maintainer`, `binaries`, `depends`, `completions` and
-  `man`, each from the package's `Cargo.toml` when its input is empty (see
-  [Package metadata from Cargo](#package-metadata-from-cargo)). The maintainer
-  is the first of the crate's `authors`, written as it is there; a crate with no
-  `authors` and no `maintainer` input fails. A description longer than abuild's
-  128 characters fails. It installs each binary in `/usr/bin`, `LICENSE` and
-  `README.md`, and optionally `<name> --completions bash|zsh|fish` output as the
-  three completion files and `<name> --man` output as `man1/<name>.1.gz`.
-  Release binaries are prebuilt, so it sets `options="!check !strip"`.
+  `url`, `license`, `maintainer`, `binaries`, `depends`, `completions`, `man`
+  and `doc-binaries`, each from the package's `Cargo.toml` when its input is
+  empty (see [Package metadata from Cargo](#package-metadata-from-cargo)). The
+  maintainer is the first of the crate's `authors`, written as it is there; a
+  crate with no `authors` and no `maintainer` input fails. A description longer
+  than abuild's 128 characters fails. It installs each binary in `/usr/bin`,
+  `LICENSE` and `README.md`, and optionally the binaries' completions and man
+  pages, compressed with gzip (see
+  [Completions and man pages](#completions-and-man-pages)). Release binaries are
+  prebuilt, so it sets `options="!check !strip"`.
 - **`template`**: a repo's own `APKBUILD.in`, with `{VERSION}` and
   `{SHA512_X86_64}` filled in from the version and the tarball, and `{NAME}`,
   `{DESCRIPTION}`, `{LICENSE}`, `{HOMEPAGE}` and `{MAINTAINER}` from the values
@@ -308,26 +342,27 @@ keys and the built package are found by search, not assumed, so abuild 3.17 and
 
 ### Inputs
 
-| Input               | Default                                             | Meaning                                                                                                                                                                                   |
-| ------------------- | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`              | the repository's name                               | Package name: lower-case letters, digits, `.`, `_`, `+`, `-`.                                                                                                                             |
-| `package`           | the name                                            | The Cargo package to read, a member of the workspace in `working-directory`.                                                                                                              |
-| `working-directory` | `.`                                                 | Where `cargo metadata` runs.                                                                                                                                                              |
-| `version`           | the tag without its v                               | Package version: digits and letters with `.` and `_`, no hyphen (a `v1.2.3-rc1` tag is refused).                                                                                          |
-| `tag`               | `github.ref_name`                                   | The release tag, `vX.Y.Z`.                                                                                                                                                                |
-| `description`       | Cargo's `description`                               | One-line description, at most 128 characters.                                                                                                                                             |
-| `url`               | Cargo's `homepage`, else `repository`, else GitHub  | Package homepage.                                                                                                                                                                         |
-| `license`           | Cargo's `license`                                   | SPDX licence expression.                                                                                                                                                                  |
-| `maintainer`        | the first of Cargo's `authors`                      | The `# Maintainer:` header.                                                                                                                                                               |
-| `binaries`          | Cargo's bin targets, else the name                  | Whitespace-separated binaries in the tarball to install in `/usr/bin`.                                                                                                                    |
-| `depends`           | `[package.metadata.kryptic.alpine]` `depends`       | Whitespace-separated Alpine package names needed at run time, such as libraries the binary loads with `dlopen`. Bare names only: no `so:` or `cmd:` dependencies, no version constraints. |
-| `completions`       | `[package.metadata.kryptic]` `completions`, `false` | Install bash, zsh and fish completions from `<name> --completions <shell>`.                                                                                                               |
-| `man`               | `[package.metadata.kryptic]` `man`, `false`         | Install the man page from `<name> --man`.                                                                                                                                                 |
-| `template`          | `''`                                                | Path of an `APKBUILD.in` to use instead of generating one.                                                                                                                                |
-| `token`             | `github.token`                                      | Token for `gh`; the job needs `contents: write`.                                                                                                                                          |
-| `image`             | see `action.yml`                                    | Alpine image to build in, pinned by digest.                                                                                                                                               |
-| `dry-run`           | `false`                                             | Build from `tarball` and upload nothing.                                                                                                                                                  |
-| `tarball`           | `''`                                                | Dry run only: the local tarball to build from, in place of the release asset.                                                                                                             |
+| Input               | Default                                               | Meaning                                                                                                                                                                                   |
+| ------------------- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`              | the repository's name                                 | Package name: lower-case letters, digits, `.`, `_`, `+`, `-`.                                                                                                                             |
+| `package`           | the name                                              | The Cargo package to read, a member of the workspace in `working-directory`.                                                                                                              |
+| `working-directory` | `.`                                                   | Where `cargo metadata` runs.                                                                                                                                                              |
+| `version`           | the tag without its v                                 | Package version: digits and letters with `.` and `_`, no hyphen (a `v1.2.3-rc1` tag is refused).                                                                                          |
+| `tag`               | `github.ref_name`                                     | The release tag, `vX.Y.Z`.                                                                                                                                                                |
+| `description`       | Cargo's `description`                                 | One-line description, at most 128 characters.                                                                                                                                             |
+| `url`               | Cargo's `homepage`, else `repository`, else GitHub    | Package homepage.                                                                                                                                                                         |
+| `license`           | Cargo's `license`                                     | SPDX licence expression.                                                                                                                                                                  |
+| `maintainer`        | the first of Cargo's `authors`                        | The `# Maintainer:` header.                                                                                                                                                               |
+| `binaries`          | Cargo's bin targets, else the name                    | Whitespace-separated binaries in the tarball to install in `/usr/bin`.                                                                                                                    |
+| `depends`           | `[package.metadata.kryptic.alpine]` `depends`         | Whitespace-separated Alpine package names needed at run time, such as libraries the binary loads with `dlopen`. Bare names only: no `so:` or `cmd:` dependencies, no version constraints. |
+| `completions`       | `[package.metadata.kryptic]` `completions`, `false`   | `true` installs bash, zsh and fish completions from `<binary> --completions <shell>`.                                                                                                     |
+| `man`               | `[package.metadata.kryptic]` `man`, `false`           | `true` installs the man page from `<binary> --man`, `dir` every page from `<binary> --man-dir <DIR>`.                                                                                     |
+| `doc-binaries`      | `[package.metadata.kryptic]` `doc-binaries`, the name | Whitespace-separated binaries `completions` and `man` run, each among `binaries`.                                                                                                         |
+| `template`          | `''`                                                  | Path of an `APKBUILD.in` to use instead of generating one.                                                                                                                                |
+| `token`             | `github.token`                                        | Token for `gh`; the job needs `contents: write`.                                                                                                                                          |
+| `image`             | see `action.yml`                                      | Alpine image to build in, pinned by digest.                                                                                                                                               |
+| `dry-run`           | `false`                                               | Build from `tarball` and upload nothing.                                                                                                                                                  |
+| `tarball`           | `''`                                                  | Dry run only: the local tarball to build from, in place of the release asset.                                                                                                             |
 
 Two pitfalls when calling it:
 
@@ -387,17 +422,17 @@ their top level.
 
 - **Generated PKGBUILD** (the default): from `name`, `version`, `description`,
   `url`, `license`, `maintainer`, `binaries`, `depends`, `optdepends`,
-  `completions`, `man`, `pkgrel`, `asset` and `arches`, the metadata from the
-  package's `Cargo.toml` when its input is empty. A description from Cargo gets
-  ` (binary release)` added, as AUR `-bin` packages say; a `description` input
-  is used exactly as given. The maintainer is the first of the crate's
-  `authors`, written as it is there (no `at`/`dot` spelling); a crate with no
-  `authors` and no `maintainer` input fails. It installs each binary in
-  `/usr/bin`, `LICENSE` and `README.md`, and optionally
-  `<name> --completions bash|zsh|fish` output as the three completion files and
-  `<name> --man` output as `man1/<name>.1`. It provides and conflicts with
-  `<name>`. For tmxr's inputs the result is the same code as tmxr's own
-  `PKGBUILD-bin.in` filled in (`tests/aur-bin.sh` compares them).
+  `completions`, `man`, `doc-binaries`, `pkgrel`, `asset` and `arches`, the
+  metadata from the package's `Cargo.toml` when its input is empty. A
+  description from Cargo gets ` (binary release)` added, as AUR `-bin` packages
+  say; a `description` input is used exactly as given. The maintainer is the
+  first of the crate's `authors`, written as it is there (no `at`/`dot`
+  spelling); a crate with no `authors` and no `maintainer` input fails. It
+  installs each binary in `/usr/bin`, `LICENSE` and `README.md`, and optionally
+  the binaries' completions and man pages, which makepkg compresses (see
+  [Completions and man pages](#completions-and-man-pages)). It provides and
+  conflicts with `<name>`. For tmxr's inputs the result is the same code as
+  tmxr's own `PKGBUILD-bin.in` filled in (`tests/aur-bin.sh` compares them).
 - **`template`**: a repo's own `PKGBUILD-bin.in`, with `{VERSION}` and the
   `{SHA256_X86_64}` and `{SHA256_AARCH64}` of each architecture in `arches`
   filled in, the placeholders the repos use today, so an existing template works
@@ -440,30 +475,31 @@ their top level.
 
 ### Inputs
 
-| Input               | Default                                             | Meaning                                                                                                        |
-| ------------------- | --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `ssh-key`           | `''`                                                | Private key of an AUR account that maintains the package. Required unless `dry-run`.                           |
-| `name`              | the repository's name                               | Upstream name, as the assets are named. The package is `<name>-bin`.                                           |
-| `package`           | the name                                            | The Cargo package to read, a member of the workspace in `working-directory`.                                   |
-| `working-directory` | `.`                                                 | Where `cargo metadata` runs.                                                                                   |
-| `version`           | the tag without its v                               | Package version: digits and letters with `.`, `_` and `+`, no hyphen.                                          |
-| `tag`               | `github.ref_name`                                   | The release tag, `vX.Y.Z`.                                                                                     |
-| `description`       | Cargo's `description` and ` (binary release)`       | One-line description, used as given.                                                                           |
-| `url`               | Cargo's `homepage`, else `repository`, else GitHub  | Package homepage.                                                                                              |
-| `license`           | Cargo's `license`, split at `OR`                    | Whitespace-separated SPDX identifiers (an Arch `license` array).                                               |
-| `maintainer`        | the first of Cargo's `authors`                      | The `# Maintainer:` header, and the copyright holder of the AUR repository's `LICENSE`.                        |
-| `binaries`          | Cargo's bin targets, else the name                  | Whitespace-separated binaries in the tarball to install in `/usr/bin`.                                         |
-| `depends`           | `[package.metadata.kryptic.aur]` `depends`          | Whitespace-separated Arch packages needed at run time, each with an optional constraint such as `glibc>=2.39`. |
-| `optdepends`        | `[package.metadata.kryptic.aur]` `optdepends`       | Optional dependencies, one `package: reason` per line.                                                         |
-| `completions`       | `[package.metadata.kryptic]` `completions`, `false` | Install bash, zsh and fish completions from `<name> --completions <shell>`. Needs `<name>` among `binaries`.   |
-| `man`               | `[package.metadata.kryptic]` `man`, `false`         | Install the man page from `<name> --man`. Needs `<name>` among `binaries`.                                     |
-| `pkgrel`            | `1`                                                 | The generated PKGBUILD's `pkgrel`. A template sets its own.                                                    |
-| `asset`             | `{NAME}-v{VERSION}-{ARCH}-unknown-linux-gnu.tar.gz` | Asset name; `{VERSION}` and `{ARCH}` are required, `{NAME}` is the name.                                       |
-| `arches`            | `x86_64 aarch64`                                    | Whitespace-separated architectures the release ships a tarball and `.sha256` for: `x86_64`, `aarch64` or both. |
-| `template`          | `''`                                                | Path of a `PKGBUILD-bin.in` to use instead of generating one.                                                  |
-| `files`             | `''`                                                | Whitespace-separated files that go beside the PKGBUILD and into the AUR repository; not a `LICENSE`.           |
-| `image`             | see `action.yml`                                    | Arch image `.SRCINFO` is written in, pinned by digest.                                                         |
-| `dry-run`           | `false`                                             | Render and check; push nothing.                                                                                |
+| Input               | Default                                               | Meaning                                                                                                        |
+| ------------------- | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `ssh-key`           | `''`                                                  | Private key of an AUR account that maintains the package. Required unless `dry-run`.                           |
+| `name`              | the repository's name                                 | Upstream name, as the assets are named. The package is `<name>-bin`.                                           |
+| `package`           | the name                                              | The Cargo package to read, a member of the workspace in `working-directory`.                                   |
+| `working-directory` | `.`                                                   | Where `cargo metadata` runs.                                                                                   |
+| `version`           | the tag without its v                                 | Package version: digits and letters with `.`, `_` and `+`, no hyphen.                                          |
+| `tag`               | `github.ref_name`                                     | The release tag, `vX.Y.Z`.                                                                                     |
+| `description`       | Cargo's `description` and ` (binary release)`         | One-line description, used as given.                                                                           |
+| `url`               | Cargo's `homepage`, else `repository`, else GitHub    | Package homepage.                                                                                              |
+| `license`           | Cargo's `license`, split at `OR`                      | Whitespace-separated SPDX identifiers (an Arch `license` array).                                               |
+| `maintainer`        | the first of Cargo's `authors`                        | The `# Maintainer:` header, and the copyright holder of the AUR repository's `LICENSE`.                        |
+| `binaries`          | Cargo's bin targets, else the name                    | Whitespace-separated binaries in the tarball to install in `/usr/bin`.                                         |
+| `depends`           | `[package.metadata.kryptic.aur]` `depends`            | Whitespace-separated Arch packages needed at run time, each with an optional constraint such as `glibc>=2.39`. |
+| `optdepends`        | `[package.metadata.kryptic.aur]` `optdepends`         | Optional dependencies, one `package: reason` per line.                                                         |
+| `completions`       | `[package.metadata.kryptic]` `completions`, `false`   | `true` installs bash, zsh and fish completions from `<binary> --completions <shell>`.                          |
+| `man`               | `[package.metadata.kryptic]` `man`, `false`           | `true` installs the man page from `<binary> --man`, `dir` every page from `<binary> --man-dir <DIR>`.          |
+| `doc-binaries`      | `[package.metadata.kryptic]` `doc-binaries`, the name | Whitespace-separated binaries `completions` and `man` run, each among `binaries`.                              |
+| `pkgrel`            | `1`                                                   | The generated PKGBUILD's `pkgrel`. A template sets its own.                                                    |
+| `asset`             | `{NAME}-v{VERSION}-{ARCH}-unknown-linux-gnu.tar.gz`   | Asset name; `{VERSION}` and `{ARCH}` are required, `{NAME}` is the name.                                       |
+| `arches`            | `x86_64 aarch64`                                      | Whitespace-separated architectures the release ships a tarball and `.sha256` for: `x86_64`, `aarch64` or both. |
+| `template`          | `''`                                                  | Path of a `PKGBUILD-bin.in` to use instead of generating one.                                                  |
+| `files`             | `''`                                                  | Whitespace-separated files that go beside the PKGBUILD and into the AUR repository; not a `LICENSE`.           |
+| `image`             | see `action.yml`                                      | Arch image `.SRCINFO` is written in, pinned by digest.                                                         |
+| `dry-run`           | `false`                                               | Render and check; push nothing.                                                                                |
 
 ### Outputs
 
@@ -541,25 +577,25 @@ fails too. A release that still ships Intel macOS passes
 `targets: aarch64-apple-darwin x86_64-apple-darwin`.
 
 - **Generated formula** (the default): from `name`, `version`, `description`,
-  `homepage`, `license`, `binaries`, `completions`, `man`, `asset` and
-  `targets`, the metadata from the package's `Cargo.toml` when its input is
-  empty. Before `brew style` runs, the description is checked against Homebrew's
-  rules for `desc`, transcribed from its `desc_helper.rb`, and a failure names
-  the rule: no leading or trailing whitespace; "command-line", never "command
-  line" or "commandline"; no leading A, An or The; a capital first letter unless
-  the first word is iOS, iPhone or macOS; not starting with the formula's name
-  (with or without its hyphens, or with spaces between its letters); no full
-  stop at the end unless it ends in "etc."; at most 80 characters. That check
-  covers those rules only: `brew style` stays the final word, and alone catches
-  an emoji or other Unicode symbol. A crate whose description cannot follow them
-  sets `description` in `[package.metadata.kryptic.brew]`, which is used in its
-  place. It installs each binary in `bin`, optionally
-  `<name> --completions bash|zsh|fish` output as the shell completions and
-  `<name> --man` output as `man1/<name>.1`, and tests that `<name> --version`
-  prints the formula's version. Several `license` identifiers mean any of them
-  (`license any_of: [...]`). The url and sha256 of each OS are chosen with
-  `if Hardware::CPU.arm?` ... `else` ... `end` (aarch64 first), not with
-  `on_arm` and `on_intel` blocks: `brew style` (the
+  `homepage`, `license`, `binaries`, `completions`, `man`, `doc-binaries`,
+  `asset` and `targets`, the metadata from the package's `Cargo.toml` when its
+  input is empty. Before `brew style` runs, the description is checked against
+  Homebrew's rules for `desc`, transcribed from its `desc_helper.rb`, and a
+  failure names the rule: no leading or trailing whitespace; "command-line",
+  never "command line" or "commandline"; no leading A, An or The; a capital
+  first letter unless the first word is iOS, iPhone or macOS; not starting with
+  the formula's name (with or without its hyphens, or with spaces between its
+  letters); no full stop at the end unless it ends in "etc."; at most 80
+  characters. That check covers those rules only: `brew style` stays the final
+  word, and alone catches an emoji or other Unicode symbol. A crate whose
+  description cannot follow them sets `description` in
+  `[package.metadata.kryptic.brew]`, which is used in its place. It installs
+  each binary in `bin`, optionally the binaries' completions and man pages (see
+  [Completions and man pages](#completions-and-man-pages)), and tests that
+  `<name> --version` prints the formula's version. Several `license` identifiers
+  mean any of them (`license any_of: [...]`). The url and sha256 of each OS are
+  chosen with `if Hardware::CPU.arm?` ... `else` ... `end` (aarch64 first), not
+  with `on_arm` and `on_intel` blocks: `brew style` (the
   `FormulaAudit/ComponentsOrder` cop) refuses `url` and `sha256` inside those.
   Homebrew loads a formula on every OS and refuses the whole tap if one has no
   URL there, so a formula for one OS keeps the `if`/`else` at the top level with
@@ -573,7 +609,8 @@ fails too. A release that still ships Intel macOS passes
   which is why a formula for both OSes cannot leave out Intel macOS. For tmxr's
   inputs the result installs and tests what tmxr's own `pkg/homebrew/tmxr.rb.in`
   filled in does (`tests/brew-tap.sh` compares the header fields, the `install`
-  and `test` blocks and the url and sha256 pairs, not the layout).
+  and `test` blocks and the url and sha256 pairs, not the layout nor the check
+  that no completions or man page is empty).
 - **`template`**: a repo's own formula template, with `{VERSION}` and the
   `{SHA256_AARCH64_DARWIN}`, `{SHA256_X86_64_DARWIN}`, `{SHA256_AARCH64_LINUX}`
   and `{SHA256_X86_64_LINUX}` of each target in `targets` filled in, the
@@ -636,8 +673,9 @@ fails too. A release that still ships Intel macOS passes
 | `homepage`          | Cargo's `homepage`, else `repository`, else GitHub                          | Formula homepage.                                                                                                                                                                                                    |
 | `license`           | Cargo's `license`, split at `OR`                                            | Whitespace-separated SPDX identifiers; several mean any of them.                                                                                                                                                     |
 | `binaries`          | Cargo's bin targets, else the name                                          | Whitespace-separated binaries in the tarball to install in `bin`.                                                                                                                                                    |
-| `completions`       | `[package.metadata.kryptic]` `completions`, `false`                         | Install bash, zsh and fish completions from `<name> --completions <shell>`. Needs `<name>` among `binaries`.                                                                                                         |
-| `man`               | `[package.metadata.kryptic]` `man`, `false`                                 | Install the man page from `<name> --man`. Needs `<name>` among `binaries`.                                                                                                                                           |
+| `completions`       | `[package.metadata.kryptic]` `completions`, `false`                         | `true` installs bash, zsh and fish completions from `<binary> --completions <shell>`.                                                                                                                                |
+| `man`               | `[package.metadata.kryptic]` `man`, `false`                                 | `true` installs the man page from `<binary> --man`, `dir` every page from `<binary> --man-dir <DIR>`.                                                                                                                |
+| `doc-binaries`      | `[package.metadata.kryptic]` `doc-binaries`, the name                       | Whitespace-separated binaries `completions` and `man` run, each among `binaries`.                                                                                                                                    |
 | `asset`             | `{NAME}-v{VERSION}-{TARGET}.tar.gz`                                         | Asset name; `{VERSION}` and `{TARGET}` are required, `{NAME}` is the name.                                                                                                                                           |
 | `targets`           | `aarch64-apple-darwin`                                                      | Whitespace-separated targets the release ships a tarball and `.sha256` for: `aarch64` and `x86_64` with `apple-darwin` or `unknown-linux-gnu`, both architectures of each OS named, or `aarch64-apple-darwin` alone. |
 | `template`          | `''`                                                                        | Path of a formula template to use instead of generating one.                                                                                                                                                         |
@@ -1383,7 +1421,8 @@ action: its script against a local crates.io stand-in
 (`tests/crates-publish.sh`), the changelog fixtures (`tests/github-release.sh`),
 a fixture tarball built and installed in Alpine (`tests/alpine-apk.sh`), a
 PKGBUILD rendered and written to `.SRCINFO` in an Arch container, then pushed to
-a local bare repository (`tests/aur-bin.sh`), and the action itself in dry-run
+a local bare repository (`tests/aur-bin.sh`), generated formulas installed with
+a real Homebrew (`tests/brew-tap-install.sh`), and the action itself in dry-run
 mode against `tests/fixtures/`. `rust-setup` is installed on a fixture that pins
 an older channel in `rust-toolchain.toml`, and must report that one, then be
 overridden by an input; `miri` runs on a fixture with undefined behaviour
@@ -1401,6 +1440,7 @@ fixtures that fail (`tests/fixtures/checks/`: a disallowed licence, a lockfile
 pinning a crate with a RustSec advisory, an unused dependency), and a version
 that is not exact must be refused. The test scripts run locally too
 (`tests/alpine-apk.sh` and `tests/aur-bin.sh` need docker and network;
+`tests/brew-tap-install.sh` needs Homebrew on Linux, and adds and removes a tap;
 `tests/check-fixtures.sh [deny|audit|machete]` needs those tools on `PATH`, and
 network for the advisory database; `tests/miri-fixtures.sh` needs
 `rustup toolchain install nightly --component miri`):
@@ -1410,6 +1450,7 @@ tests/crates-publish.sh
 tests/github-release.sh
 tests/alpine-apk.sh
 tests/aur-bin.sh
+tests/brew-tap-install.sh
 tests/check-actions.sh
 tests/check-fixtures.sh
 tests/rust-actions.sh

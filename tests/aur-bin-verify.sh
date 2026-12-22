@@ -108,7 +108,9 @@ if [ "$mode" = cargo ]; then
   has "$pkgbuild" $'    install -Dm755 "$srcdir/fixtool" "$pkgdir/usr/bin/fixtool"'
   has "$pkgbuild" $'    install -Dm755 "$srcdir/fixtool-extra" "$pkgdir/usr/bin/fixtool-extra"'
   has "$pkgbuild" $'    "$srcdir/fixtool" --completions zsh >"$srcdir/fixtool.zsh"'
-  has "$pkgbuild" $'    install -Dm644 "$srcdir/fixtool.man" "$pkgdir/usr/share/man/man1/fixtool.1"'
+  has "$pkgbuild" $'    "$srcdir/fixtool-extra" --completions zsh >"$srcdir/fixtool-extra.zsh"'
+  has "$pkgbuild" '    _install_man_pages fixtool'
+  has "$pkgbuild" '    _install_man_pages fixtool-extra'
 elif [ "$mode" = generated ] || [ "$mode" = x86_64 ]; then
   if [ "$mode" = generated ]; then
     has "$srcinfo" $'\tpkgdesc = The aur-bin action\'s fixture'

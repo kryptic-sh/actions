@@ -8,14 +8,15 @@
 # a failure's message is never captured as a value.
 
 # The keys [package.metadata.kryptic] may hold, and what each holds: a table
-# (an object of further keys), `bool` (true or false), `words` (an array of
-# strings without whitespace), `lines` (an array of one-line strings) or `text`
-# (a one-line string). Any other key is refused, so a typo fails loudly rather
-# than being ignored.
+# (an object of further keys), `bool` (true or false), `man` (true, false or
+# "dir"), `words` (an array of strings without whitespace), `lines` (an array of
+# one-line strings) or `text` (a one-line string). Any other key is refused, so
+# a typo fails loudly rather than being ignored.
 # shellcheck disable=SC2016 # a jq program, not shell
 KRYPTIC_TABLE_SCHEMA='{
   completions: "bool",
-  man: "bool",
+  man: "man",
+  "doc-binaries": "words",
   aur: {depends: "words", optdepends: "lines"},
   alpine: {depends: "words"},
   scoop: {depends: "words", notes: "text"},
@@ -27,7 +28,8 @@ KRYPTIC_TABLE_SCHEMA='{
 #   CRATE_HOMEPAGE (homepage, else repository without a trailing .git, else
 #   empty) CRATE_AUTHOR (the first of authors) CRATE_BINARIES (the bin
 #   targets, space-separated) and, from [package.metadata.kryptic],
-#   CRATE_COMPLETIONS CRATE_MAN ("true", "false" or empty when not set)
+#   CRATE_COMPLETIONS ("true", "false" or empty when not set) CRATE_MAN (the
+#   same, or "dir") CRATE_DOC_BINARIES (space-separated)
 #   CRATE_AUR_DEPENDS CRATE_ALPINE_DEPENDS CRATE_SCOOP_DEPENDS (space-separated)
 #   CRATE_AUR_OPTDEPENDS (one entry per line) CRATE_SCOOP_NOTES
 #   CRATE_BREW_DESCRIPTION
@@ -78,6 +80,9 @@ load_crate_metadata() {
           end
         elif $schema == "bool" then
           if ($value | type) == "boolean" then empty else "\($path) must be true or false" end
+        elif $schema == "man" then
+          if ($value | type) == "boolean" or $value == "dir" then empty
+          else "\($path) must be true, false or \"dir\"" end
         elif $schema == "words" then
           if ($value | type) == "array" and all($value[]; type == "string" and test("^[^\\s]+$"))
           then empty else "\($path) must be an array of strings without whitespace" end
@@ -117,6 +122,7 @@ load_crate_metadata() {
   # `//` treats false as missing, so the flags are read with has().
   field CRATE_COMPLETIONS "$kryptic"' | if has("completions") then .completions | tostring else empty end'
   field CRATE_MAN "$kryptic"' | if has("man") then .man | tostring else empty end'
+  field CRATE_DOC_BINARIES "$kryptic"'."doc-binaries" | values | join(" ")'
   field CRATE_AUR_DEPENDS "$kryptic"'.aur.depends | values | join(" ")'
   field CRATE_AUR_OPTDEPENDS "$kryptic"'.aur.optdepends | values | join("\n")'
   field CRATE_ALPINE_DEPENDS "$kryptic"'.alpine.depends | values | join(" ")'

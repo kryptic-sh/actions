@@ -3,7 +3,8 @@
 # template, every refusal, the metadata read from the fixture crates in
 # tests/fixtures/crate-metadata, real runs of the Arch container on generated
 # and template PKGBUILDs for releases with both architectures and with x86_64
-# only and on one generated from Cargo alone, and the push against a local bare
+# only and on one generated from Cargo alone, a real makepkg of the fixture's
+# binaries, and the push against a local bare
 # repository standing in for the AUR. The release's .sha256 files come from a
 # local server.
 # Needs docker, network (the container refreshes the keyring and runs
@@ -37,6 +38,8 @@ fail() {
 
 # shellcheck source=../aur-bin/lib.sh
 source "$action/lib.sh"
+# shellcheck source=doc-binaries.sh
+source "$root/tests/doc-binaries.sh"
 
 # --- helpers ---
 check_eq() {
@@ -72,6 +75,11 @@ check_ok "dependency with a constraint" is_dependency 'glibc>=2.39'
 check_no "dependency with a quote" is_dependency "a'b"
 check_no "dependency with a space" is_dependency 'a b'
 check_no "dependency with a dollar" is_dependency $'a$b'
+check_no "doc-binaries that the package installs" doc_binaries_problem "a b" "c b a"
+check_eq "a doc binary the package does not install" "$(doc_binaries_problem "a b" "a bc")" \
+  "completions and man run 'b' from the tarball (doc-binaries, by default the name), but binaries does not install it"
+check_eq "a doc binary listed twice" "$(doc_binaries_problem "a b a" "a b")" "doc-binaries lists 'a' twice"
+check_eq "a doc binary with a slash" "$(doc_binaries_problem ../a ../a)" "'../a' is not a valid binary name in doc-binaries"
 check_ok "licence identifier" is_license_id Apache-2.0
 check_no "licence with a quote" is_license_id "MIT'"
 check_ok "default asset pattern" is_arch_asset_pattern '{NAME}-v{VERSION}-{ARCH}-unknown-linux-gnu.tar.gz'
@@ -157,6 +165,19 @@ printf 'srcdir=%q pkgdir=%q\n%s\n' "$scratch/old-pipe/src" "$scratch/old-pipe/pk
   '"$srcdir/tmxr" --man | install -Dm644 /dev/stdin "$pkgdir/m"' >"$scratch/old-pipe/run.sh"
 bash -e "$scratch/old-pipe/run.sh" >/dev/null 2>&1 || fail "the old piped form no longer shows the defect"
 echo "ok: package() fails when the binary fails or prints nothing"
+
+# Completions and every page of two binaries.
+render_docs_pkgbuild() { # <checksum> [<doc-binaries>]
+  render_generated fixtool 1.0.0 1 'M <m at x>' 'A fixture' https://x.invalid MIT "" "" "fixtool fixtool-extra" \
+    true dir kryptic-sh/actions "$pattern" x86_64 "x86_64=$1" "${2:-}"
+}
+render_docs_pkgbuild "$sum_x86_64" "fixtool fixtool-extra" >"$scratch/docs-pkgbuild"
+check_doc_package bash "$scratch/docs-pkgbuild" "$scratch/docs-run" ""
+# Without doc-binaries, only the named one.
+render_docs_pkgbuild "$sum_x86_64" >"$scratch/docs-default"
+if grep -qE 'fixtool-extra(" --|$)' "$scratch/docs-default"; then fail "a binary that doc-binaries does not list is run"; fi
+grep -qxF '    _install_man_pages fixtool' "$scratch/docs-default" || fail "the named binary's pages are not installed by default"
+echo "ok: doc-binaries defaults to the name"
 
 has() { grep -qxF -- "$2" "$1" || fail "$(basename "$1") lacks the line: $2"; }
 lacks() { if grep -qF -- "$2" "$1"; then fail "$(basename "$1") has: $2"; fi; }
@@ -253,7 +274,7 @@ expect_fail "dry run with no tag and no version" "set version" INPUT_TAG=main
 expect_fail "missing template" "template '$scratch/nope.in' does not exist" INPUT_TEMPLATE="$scratch/nope.in"
 expect_fail "bad dry-run flag" "dry-run must be 'true' or 'false'" INPUT_DRY_RUN=yes
 expect_fail "bad completions flag" "completions must be 'true' or 'false'" INPUT_COMPLETIONS=1
-expect_fail "bad man flag" "man must be 'true' or 'false'" INPUT_MAN=on
+expect_fail "bad man flag" "man must be 'true', 'false' or 'dir', got 'on'" INPUT_MAN=on
 expect_fail "empty image" "image is empty" INPUT_IMAGE=
 expect_fail "repository that is not owner/name" "is not owner/name" GITHUB_REPOSITORY=fixtool
 expect_fail "name with a slash" "is not a package name" INPUT_NAME=a/b
@@ -291,6 +312,16 @@ expect_fail "bad dependency" "not a valid package name in depends" $'INPUT_DEPEN
 expect_fail "completions without the named binary" "binaries does not install it" \
   INPUT_BINARIES=other INPUT_COMPLETIONS=true
 expect_fail "man without the named binary" "binaries does not install it" INPUT_BINARIES=other INPUT_MAN=true
+expect_fail "man pages from a directory without the named binary" "binaries does not install it" \
+  INPUT_BINARIES=other INPUT_MAN=dir
+expect_fail "a doc binary that is not installed" "completions and man run 'other' from the tarball" \
+  INPUT_BINARIES=fixtool INPUT_MAN=true "INPUT_DOC_BINARIES=fixtool other"
+expect_fail "a doc binary that is not installed, with nothing to run it for" "binaries does not install it" \
+  INPUT_BINARIES=fixtool INPUT_DOC_BINARIES=other
+expect_fail "a doc binary with a slash" "is not a valid binary name in doc-binaries" \
+  INPUT_COMPLETIONS=true INPUT_DOC_BINARIES=../x
+expect_fail "a doc binary listed twice" "doc-binaries lists 'fixtool' twice" \
+  INPUT_COMPLETIONS=true "INPUT_DOC_BINARIES=fixtool fixtool"
 expect_fail "optdepends with a quote" "optdepends entry" "INPUT_OPTDEPENDS=a: b'c"
 expect_fail "a file that is not there" "is not a file" INPUT_FILES="$scratch/nope"
 touch "$scratch/PKGBUILD" "$scratch/.SRCINFO"
@@ -415,6 +446,24 @@ build_mode template-x86_64
 grep -qF "::warning::fixtool's Cargo.toml has version '1.0.0', not the tag 'v5.0.0'" "$out.build" ||
   fail "the dry run of v5.0.0 did not warn that Cargo's version is 1.0.0"
 build_mode cargo
+# A real makepkg builds the package of the fixture's binaries, and compresses
+# the pages itself. The tarball beside the PKGBUILD stands in for the download.
+mkdir "$scratch/makepkg"
+"$doc_fixtures/make-tarball.sh" "$scratch/makepkg/fixtool-v1.0.0-x86_64-unknown-linux-gnu.tar.gz"
+render_docs_pkgbuild "$(sha256sum "$scratch/makepkg/fixtool-v1.0.0-x86_64-unknown-linux-gnu.tar.gz" | cut -d' ' -f1)" \
+  "fixtool fixtool-extra" >"$scratch/makepkg/PKGBUILD"
+docker run --rm -v "$scratch/makepkg:/in:ro" "$default_image" bash -euc '
+  useradd -m builder
+  cp -R /in /home/builder/pkg
+  chown -R builder: /home/builder/pkg
+  su builder -c "cd /home/builder/pkg && PKGDEST=/home/builder/pkg makepkg --nodeps" >&2
+  bsdtar -tf /home/builder/pkg/fixtool-bin-1.0.0-1-x86_64.pkg.tar.*
+' >"$scratch/makepkg.files" 2>"$out" || fail "makepkg did not build the generated PKGBUILD"
+grep -E '^usr/share/man/.*[^/]$' "$scratch/makepkg.files" | LC_ALL=C sort >"$scratch/makepkg.pages" || true
+printf '%s\n' man1/fixtool-extra.1.gz man1/fixtool-run.1.gz man1/fixtool.1.gz man5/fixtool.5.gz |
+  sed 's|^|usr/share/man/|' | diff - "$scratch/makepkg.pages" >"$out" || fail "makepkg's package does not hold every page, compressed"
+echo "ok: makepkg builds the generated PKGBUILD, with every page"
+
 expect_fail "a template whose arch is not arches" "the PKGBUILD's arch is not x86_64" \
   INPUT_TAG=v5.0.0 INPUT_ARCHES=x86_64 INPUT_TEMPLATE="$fixtures/template-archmismatch/PKGBUILD-bin.in"
 expect_fail "a template whose source names another file" \

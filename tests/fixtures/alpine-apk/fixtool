@@ -3,5 +3,10 @@
 case "${1:-}" in
   --completions) echo "complete fixtool ${2:-}" ;;
   --man) printf '.TH FIXTOOL 1\n.SH NAME\nfixtool\n' ;;
+  --man-dir)
+    printf '.TH FIXTOOL 1\n.SH NAME\nfixtool\n' >"$2/fixtool.1"
+    printf '.TH FIXTOOL-RUN 1\n.SH NAME\nfixtool-run\n' >"$2/fixtool-run.1"
+    printf '.TH FIXTOOL 5\n.SH NAME\nfixtool\n' >"$2/fixtool.5"
+    ;;
   *) echo "fixtool ok" ;;
 esac

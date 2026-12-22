@@ -118,6 +118,11 @@ check_eq "placeholder of aarch64 macOS" "$(placeholder_of aarch64-apple-darwin)"
 check_eq "placeholder of x86_64 macOS" "$(placeholder_of x86_64-apple-darwin)" SHA256_X86_64_DARWIN
 check_eq "placeholder of aarch64 Linux" "$(placeholder_of aarch64-unknown-linux-gnu)" SHA256_AARCH64_LINUX
 check_eq "placeholder of x86_64 Linux" "$(placeholder_of x86_64-unknown-linux-gnu)" SHA256_X86_64_LINUX
+check_no "doc-binaries that the package installs" doc_binaries_problem "a b" "c b a"
+check_eq "a doc binary the package does not install" "$(doc_binaries_problem "a b" "a bc")" \
+  "completions and man run 'b' from the tarball (doc-binaries, by default the name), but binaries does not install it"
+check_eq "a doc binary listed twice" "$(doc_binaries_problem "a b a" "a b")" "doc-binaries lists 'a' twice"
+check_eq "a doc binary with a slash" "$(doc_binaries_problem ../a ../a)" "'../a' is not a valid binary name in doc-binaries"
 check_eq "checksum for a target" "$(checksum_for aarch64-apple-darwin 'x86_64-apple-darwin=aa aarch64-apple-darwin=bb')" bb
 check_no "no checksum for a missing target" checksum_for aarch64-apple-darwin 'x86_64-apple-darwin=aa'
 
@@ -172,11 +177,13 @@ tmxr_desc='Tmux-style terminal multiplexer for Linux, macOS and Windows'
 # generate_completions_from_executable's default shells, so the generated
 # formula leaves it out (the FormulaAudit/RedundantGenerateCompletionsShells
 # cop refuses it); the argument is dropped from the template's side here, and
-# the installed completions are the same three.
+# the installed completions are the same three. The generated formula also
+# refuses an empty file, which tmxr's template does not: that check is left out
+# here, and has its own below.
 content_of() {
   grep -E '^  (desc|homepage|version|license|depends_on) ' "$1"
   sed -n '/^  def install$/,/^  end$/p;/^  test do$/,/^  end$/p' "$1" |
-    sed -z 's/,\n *shells: \[:bash, :zsh, :fish\])/)/g' | grep -vE '^[[:space:]]*(#|$)'
+    sed -z 's/,\n *shells: \[:bash, :zsh, :fish\])/)/g' | sed '/^    \[$/,/^    end$/d' | grep -vE '^[[:space:]]*(#|$)'
   formula_pairs "$1" | cut -d' ' -f3- | sort
 }
 render_generated tmxr 1.2.3 "$tmxr_desc" https://github.com/kryptic-sh/tmxr MIT tmxr true true \
@@ -207,6 +214,57 @@ has() { grep -qxF -- "$2" "$1" || fail "$(basename "$1") lacks the line: $2"; }
 lacks() { if grep -qF -- "$2" "$1"; then fail "$(basename "$1") has: $2"; fi; }
 has "$scratch/tmxr-generated" 'class Tmxr < Formula'
 has "$scratch/tmxr-generated" '  depends_on :macos'
+
+# What install does for completions and man pages, line for line; the formula
+# itself is run by tests/brew-tap-install.sh, with a real Homebrew.
+# install_docs_of <completions> <man> [<doc-binaries>]
+install_docs_of() {
+  render_generated tmxr 1.2.3 "$tmxr_desc" https://x.invalid MIT "tmxr tmxr-sync" "$1" "$2" \
+    kryptic-sh/tmxr "$pattern" aarch64-apple-darwin "aarch64-apple-darwin=$sum_aarch64_darwin" "${3:-}" >"$scratch/docs.rb"
+  sed -n '/^  def install$/,/^  end$/p' "$scratch/docs.rb" | sed '1d;$d' | grep -vE '^    (#|bin\.install )' || true
+}
+check_eq "neither completions nor man pages" "$(install_docs_of false false)" ""
+check_eq "completions and man of one binary, none of them empty" "$(install_docs_of true true)" \
+  '    generate_completions_from_executable(bin/"tmxr", "--completions")
+    (man1/"tmxr.1").write Utils.safe_popen_read(bin/"tmxr", "--man")
+    [
+      bash_completion/"tmxr",
+      zsh_completion/"_tmxr",
+      fish_completion/"tmxr.fish",
+      man1/"tmxr.1",
+    ].each do |file|
+      raise "#{file} is empty" unless file.size?
+    end'
+check_eq "man of two binaries" "$(install_docs_of false true "tmxr tmxr-sync")" \
+  '    (man1/"tmxr.1").write Utils.safe_popen_read(bin/"tmxr", "--man")
+    (man1/"tmxr-sync.1").write Utils.safe_popen_read(bin/"tmxr-sync", "--man")
+    [
+      man1/"tmxr.1",
+      man1/"tmxr-sync.1",
+    ].each do |file|
+      raise "#{file} is empty" unless file.size?
+    end'
+check_eq "every page of two binaries" "$(install_docs_of false dir $'tmxr\ntmxr-sync')" \
+  '    %w[tmxr tmxr-sync].each do |binary|
+      man_dir = buildpath/"man-dir"/binary
+      man_dir.mkpath
+      system bin/binary, "--man-dir", man_dir
+      raise "#{binary}: --man-dir wrote no #{binary}.1" unless (man_dir/"#{binary}.1").size?
+
+      man_dir.children.sort.each do |page|
+        file = page.basename.to_s
+        section = file[/\A[^.].*\.([1-9])\z/m, 1]
+        is_page = page.file? && !page.symlink? && page.size?
+        raise "#{binary}: --man-dir wrote '"'#{file}'"', which is not a man page" if section.nil? || !is_page
+
+        section_dir = man/"man#{section}"
+        if (section_dir/file).exist?
+          raise "#{binary}: --man-dir wrote '"'#{file}'"', which another binary already installed"
+        end
+
+        section_dir.install page
+      end
+    end'
 
 # A Linux-only release, a release for both, and several licences.
 render_generated hjkl 0.9.0 'An editor' https://hjkl.kryptic.sh/ 'MIT Apache-2.0' "hjkl hjkl-extra" false false \
@@ -325,7 +383,7 @@ expect_fail() {
 
 expect_fail "bad dry-run flag" "dry-run must be 'true' or 'false'" INPUT_DRY_RUN=yes
 expect_fail "bad completions flag" "completions must be 'true' or 'false'" INPUT_COMPLETIONS=1
-expect_fail "bad man flag" "man must be 'true' or 'false'" INPUT_MAN=on
+expect_fail "bad man flag" "man must be 'true', 'false' or 'dir', got 'on'" INPUT_MAN=on
 expect_fail "repository that is not owner/name" "is not owner/name" GITHUB_REPOSITORY=fixtool
 expect_fail "name with a slash" "is not a formula name" INPUT_NAME=a/b
 expect_fail "name with a capital" "is not a formula name" INPUT_NAME=Fixtool
@@ -419,6 +477,16 @@ expect_fail "binary with a slash" "not a valid binary name" INPUT_BINARIES=../x
 expect_fail "completions without the named binary" "binaries does not install it" \
   INPUT_BINARIES=other INPUT_COMPLETIONS=true
 expect_fail "man without the named binary" "binaries does not install it" INPUT_BINARIES=other INPUT_MAN=true
+expect_fail "man pages from a directory without the named binary" "binaries does not install it" \
+  INPUT_BINARIES=other INPUT_MAN=dir
+expect_fail "a doc binary that is not installed" "completions and man run 'other' from the tarball" \
+  INPUT_BINARIES=fixtool INPUT_MAN=true "INPUT_DOC_BINARIES=fixtool other"
+expect_fail "a doc binary that is not installed, with nothing to run it for" "binaries does not install it" \
+  INPUT_BINARIES=fixtool INPUT_DOC_BINARIES=other
+expect_fail "a doc binary with a slash" "is not a valid binary name in doc-binaries" \
+  INPUT_COMPLETIONS=true INPUT_DOC_BINARIES=../x
+expect_fail "a doc binary listed twice" "doc-binaries lists 'fixtool' twice" \
+  INPUT_COMPLETIONS=true "INPUT_DOC_BINARIES=fixtool fixtool"
 expect_fail "a test base URL that is not local" "must be an http://127.0.0.1 or http://localhost URL" \
   BREW_TAP_TEST_BASE_URL=https://example.com
 expect_fail "no brew" "brew is not installed (looked for '$scratch/nope')" BREW_TAP_TEST_BREW="$scratch/nope"

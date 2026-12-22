@@ -179,13 +179,13 @@ item ships, delete it here rather than marking it done (`CHANGELOG.md` and
   directory is made world-writable so a root-owned file written by a real Docker
   daemon can still be removed by the runner user; that path is unverified until
   CI runs it.
-- **Alpine `package()` and empty completions or man output.** `alpine-apk`'s
-  generated APKBUILD writes each `--completions` and `--man` output to a file
-  first, so a failing binary stops the build, but an empty output still installs
-  an empty file; `aur-bin` refuses that since v0.6.1. The
-  `tests/fixtures/alpine-apk/tmxr` template still pipes into
-  `install -Dm644 /dev/stdin`, which relies on abuild running `package()` with
-  pipefail; that is unchecked, and no repo's Alpine template pipes today.
+- **A template's completions and man output are not checked.** The generated
+  APKBUILD, PKGBUILD and formula refuse a failing binary and an empty output; a
+  `template` is used as written. One that pipes into
+  `install -Dm644 /dev/stdin`, as the `tests/fixtures/alpine-apk/tmxr` copy
+  does, installs an empty file when the binary fails: abuild's master runs
+  `package()` with errexit and without pipefail (read in its `abuild.in`, not
+  run). No repo's Alpine template pipes today.
 - **`alpine-apk` does not cover grft's post-install script without a template.**
   grft needs `template` (its `install=` script is copied from beside the
   template); no generated-mode input exists for it, on purpose, as one repo does

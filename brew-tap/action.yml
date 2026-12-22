@@ -67,15 +67,24 @@ inputs:
     default: ''
   completions:
     description: >-
-      'true' installs bash, zsh and fish completions from `<name> --completions
-      <shell>`. Default is the package's `[package.metadata.kryptic]`
-      completions, else false.
+      'true' installs bash, zsh and fish completions from `<binary>
+      --completions <shell>`, for each of doc-binaries. Default is the
+      package's `[package.metadata.kryptic]` completions, else false.
     required: false
     default: ''
   man:
     description: >-
-      'true' installs the man page from `<name> --man`. Default is the
-      package's `[package.metadata.kryptic]` man, else false.
+      'true' installs the man page from `<binary> --man`, for each of
+      doc-binaries; 'dir' installs every page `<binary> --man-dir <DIR>` writes
+      into the directory it is given. Default is the package's
+      `[package.metadata.kryptic]` man, else false.
+    required: false
+    default: ''
+  doc-binaries:
+    description: >-
+      Whitespace-separated binaries that completions and man run, each one of
+      binaries. Default is the package's `[package.metadata.kryptic]`
+      doc-binaries, else the name.
     required: false
     default: ''
   asset:
@@ -149,6 +158,7 @@ runs:
         INPUT_BINARIES: ${{ inputs.binaries }}
         INPUT_COMPLETIONS: ${{ inputs.completions }}
         INPUT_MAN: ${{ inputs.man }}
+        INPUT_DOC_BINARIES: ${{ inputs.doc-binaries }}
         INPUT_ASSET: ${{ inputs.asset }}
         INPUT_TARGETS: ${{ inputs.targets }}
         INPUT_TEMPLATE: ${{ inputs.template }}

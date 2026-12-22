@@ -20,8 +20,11 @@
 #                      any of them; empty is Cargo's license, split at OR
 #   INPUT_BINARIES     whitespace-separated binaries to install in bin; empty is
 #                      Cargo's bin targets, else the formula name
-#   INPUT_COMPLETIONS  "true" installs `<name> --completions <shell>` output
-#   INPUT_MAN          "true" installs `<name> --man` output as a man page
+#   INPUT_COMPLETIONS  "true" installs `<binary> --completions <shell>` output
+#   INPUT_MAN          "true" installs `<binary> --man` output as a man page,
+#                      "dir" every page `<binary> --man-dir <DIR>` writes
+#   INPUT_DOC_BINARIES whitespace-separated binaries completions and man run;
+#                      empty is the name
 #   INPUT_ASSET        release asset name with {NAME}, {VERSION} and {TARGET}
 #   INPUT_TARGETS      whitespace-separated release targets the formula
 #                      downloads: aarch64 and x86_64 with apple-darwin or
@@ -63,6 +66,7 @@ license=${INPUT_LICENSE:-}
 binaries=${INPUT_BINARIES:-}
 completions=${INPUT_COMPLETIONS:-}
 man=${INPUT_MAN:-}
+doc_binaries=${INPUT_DOC_BINARIES:-}
 asset_pattern=${INPUT_ASSET:-}
 targets=${INPUT_TARGETS:-}
 template=${INPUT_TEMPLATE:-}
@@ -71,15 +75,19 @@ repository=${GITHUB_REPOSITORY:-}
 base_url=${BREW_TAP_TEST_BASE_URL:-}
 brew_hook=${BREW_TAP_TEST_BREW:-}
 
-normalize_lists targets license binaries
+normalize_lists targets license binaries doc_binaries
 
 # completions and man may be empty, for Cargo's value; dry_run never is.
-for flag in dry_run completions man; do
+for flag in dry_run completions; do
   case "${!flag}" in
     true | false | '') ;;
     *) fail "${flag//_/-} must be 'true' or 'false', got '${!flag}'" ;;
   esac
 done
+case "$man" in
+  true | false | dir | '') ;;
+  *) fail "man must be 'true', 'false' or 'dir', got '${man}'" ;;
+esac
 
 [[ "$repository" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] ||
   fail "GITHUB_REPOSITORY '${repository}' is not owner/name"
@@ -151,13 +159,15 @@ if [ -z "$template" ]; then
   [ -n "$binaries" ] || binaries=${CRATE_BINARIES:-$name}
   [ -n "$completions" ] || completions=${CRATE_COMPLETIONS:-false}
   [ -n "$man" ] || man=${CRATE_MAN:-false}
+  [ -n "$doc_binaries" ] || doc_binaries=$CRATE_DOC_BINARIES
   # Unquoted on purpose: whitespace-separated lists.
   for word in $binaries; do
     is_word "$word" || fail "'${word}' is not a valid binary name"
   done
-  if [ "$completions" = true ] || [ "$man" = true ]; then
-    [[ " $binaries " == *" $name "* ]] ||
-      fail "completions and man run '${name}' from the tarball, but binaries does not install it"
+  if [ -n "$doc_binaries" ] || [ "$completions" = true ] || [ "$man" != false ]; then
+    if problem=$(doc_binaries_problem "${doc_binaries:-$name}" "$binaries"); then
+      fail "$problem"
+    fi
   fi
 fi
 
@@ -229,7 +239,7 @@ if [ -n "$template" ]; then
 else
   render_generated "$name" "$version" "$description" "$homepage" "$license" \
     "$binaries" "$completions" "$man" "$repository" "$asset_pattern" \
-    "$targets" "$checksums" >"$formula"
+    "$targets" "$checksums" "$doc_binaries" >"$formula"
 fi
 echo "::group::${name}.rb"
 cat "$formula"

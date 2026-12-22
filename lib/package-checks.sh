@@ -53,6 +53,29 @@ is_word() {
   [[ "$1" =~ ^[a-z0-9][a-z0-9._+-]*$ ]]
 }
 
+# Prints what is wrong with a doc-binaries list, the binaries that a package
+# runs from the tarball for completions and man pages, and succeeds; fails,
+# printing nothing, when each is a binary name, listed once, that the package
+# installs. Both lists are space-separated.
+#   doc_binaries_problem <doc-binaries> <binaries>
+doc_binaries_problem() {
+  local word seen=" "
+  for word in $1; do
+    if ! is_word "$word"; then
+      echo "'${word}' is not a valid binary name in doc-binaries"
+    elif [[ "$seen" == *" $word "* ]]; then
+      echo "doc-binaries lists '${word}' twice"
+    elif [[ " $2 " != *" $word "* ]]; then
+      echo "completions and man run '${word}' from the tarball (doc-binaries, by default the name), but binaries does not install it"
+    else
+      seen+="$word "
+      continue
+    fi
+    return 0
+  done
+  return 1
+}
+
 # Free text written inside double quotes in a package file: nothing the shell
 # would expand or that would end the string, and no control character (a
 # newline, tab or carriage return included).

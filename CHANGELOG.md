@@ -8,6 +8,37 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- `alpine-apk`, `aur-bin`, `brew-tap`: `man` takes a third value, `dir` (`"dir"`
+  in `[package.metadata.kryptic]`), for a CLI with a man page per subcommand.
+  The package runs `<binary> --man-dir <DIR>` and installs every page the binary
+  writes there, each in the section its name ends in (`tool-run.1` in `man1`,
+  `tool.5` in `man5`). The package build fails when there is no `<binary>.1`,
+  when a page is empty, and when anything written is not a regular file named
+  `<page>.<1-9>`.
+- The same three: a `doc-binaries` input and `[package.metadata.kryptic]` key,
+  the binaries `completions` and `man` run, for a package with more than one
+  documented binary. The default is still the one called `<name>`. Each must be
+  among `binaries`, and two that write a man page of the same name fail the
+  package build. `scoop-bucket` accepts both new metadata values and ignores
+  them; an older release of any of the four actions refuses them, so move the
+  pins first or in the same commit.
+
+### Changed
+
+- `alpine-apk`: `completions` or `man` with a named binary that `binaries` does
+  not list fails the action, as in `aur-bin` and `brew-tap`, instead of failing
+  in the container or packaging the documentation of a binary it leaves out.
+
+### Fixed
+
+- `alpine-apk`, `brew-tap`: a binary that exits 0 and prints nothing for
+  `--completions` or `--man` fails the package build or the install, as in
+  `aur-bin`, instead of installing an empty file. The generated APKBUILD and
+  formula gain that check wherever `completions` or `man` is on; nothing else in
+  them changes.
+
 ## [0.8.1] - 2026-12-22
 
 ### Added

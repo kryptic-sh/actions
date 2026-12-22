@@ -8,7 +8,8 @@
 # the fixture template's (both binaries, a bash completion, its install script
 # ran); "cargo" expects what "generated" does, from an APKBUILD generated with
 # no metadata input at all, and the description, homepage and license of the
-# workspace fixture crate in tests/fixtures/crate-metadata.
+# workspace fixture crate in tests/fixtures/crate-metadata, with every man page
+# and the completions of both binaries.
 set -euo pipefail
 
 image=${1:?usage: alpine-apk-verify.sh <image> <apk> <generated|template|cargo>}
@@ -46,6 +47,12 @@ docker run --rm -e MODE="$mode" -v "$apk_dir:/pkg:ro" "$image" sh -eu -c '
     check test "$(cat /usr/share/fish/vendor_completions.d/fixtool.fish)" = "complete fixtool fish"
     check test "$(zcat /usr/share/man/man1/fixtool.1.gz | head -1)" = ".TH FIXTOOL 1"
     check apk info -e tzdata
+    if [ "$MODE" = cargo ]; then
+      check test "$(cat /usr/share/zsh/site-functions/_fixtool-extra)" = "complete fixtool-extra zsh"
+      check test "$(zcat /usr/share/man/man1/fixtool-run.1.gz | head -1)" = ".TH FIXTOOL-RUN 1"
+      check test "$(zcat /usr/share/man/man5/fixtool.5.gz | head -1)" = ".TH FIXTOOL 5"
+      check test "$(zcat /usr/share/man/man1/fixtool-extra.1.gz | head -1)" = ".TH FIXTOOL-EXTRA 1"
+    fi
   else
     printf "%s" "$out" | grep -q "fixtool installed" || { echo "FAIL: install script did not run"; echo "$out"; exit 1; }
   fi

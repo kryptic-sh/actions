@@ -12,7 +12,8 @@
 # all-targets template; "linux" one for the Linux targets only. "cargo" expects
 # what "arm" does, from a formula generated with no metadata input at all, with
 # the description, homepage and license of the workspace fixture crate in
-# tests/fixtures/crate-metadata.
+# tests/fixtures/crate-metadata, and every man page and the completions of both
+# its binaries.
 set -euo pipefail
 
 mode=${1:?usage: brew-tap-verify.sh <generated|template|arm|template-arm|all-targets|linux|cargo> <directory>}
@@ -111,7 +112,14 @@ case "$mode" in
     if [ "$mode" != template-arm ]; then
       has "$formula" '    bin.install "fixtool-extra"'
       has "$formula" '    generate_completions_from_executable(bin/"fixtool", "--completions")'
-      has "$formula" '    (man1/"fixtool.1").write Utils.safe_popen_read(bin/"fixtool", "--man")'
+      if [ "$mode" = cargo ]; then
+        has "$formula" '    generate_completions_from_executable(bin/"fixtool-extra", "--completions")'
+        has "$formula" '    %w[fixtool fixtool-extra].each do |binary|'
+        lacks_text "$formula" '"--man")'
+      else
+        has "$formula" '    (man1/"fixtool.1").write Utils.safe_popen_read(bin/"fixtool", "--man")'
+        has "$formula" '      man1/"fixtool.1",'
+      fi
     else
       has "$formula" '      fixtool is a fixture.'
       lacks_text "$formula" '--completions'

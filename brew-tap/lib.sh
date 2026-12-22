@@ -322,17 +322,77 @@ quoted_words() {
   printf '%s' "$out"
 }
 
+# Prints the formula's install lines for completions and man pages, which the
+# installed binaries generate. Homebrew's helpers stop on a failing binary but
+# write what an exit 0 printed, nothing included, so the files are checked after.
+#   render_docs <binary>... (with completions and man set by the caller)
+render_docs() {
+  local bin
+  local -a files=()
+  for bin in "$@"; do
+    if [ "$completions" = true ]; then
+      cat <<FORMULA
+    # Default shells and shell_parameter_format: bash, zsh and fish, with the
+    # shell name appended: \`$bin --completions bash|zsh|fish\`.
+    generate_completions_from_executable(bin/"$bin", "--completions")
+FORMULA
+      files+=("bash_completion/\"$bin\"" "zsh_completion/\"_$bin\"" "fish_completion/\"$bin.fish\"")
+    fi
+    if [ "$man" = true ]; then
+      echo "    (man1/\"$bin.1\").write Utils.safe_popen_read(bin/\"$bin\", \"--man\")"
+      files+=("man1/\"$bin.1\"")
+    fi
+  done
+  if [ "${#files[@]}" -gt 0 ]; then
+    echo "    # A binary that exits 0 and prints nothing leaves an empty file."
+    echo "    ["
+    printf '      %s,\n' "${files[@]}"
+    cat <<'FORMULA'
+    ].each do |file|
+      raise "#{file} is empty" unless file.size?
+    end
+FORMULA
+  fi
+  if [ "$man" = dir ]; then
+    echo "    # Every man page \`<binary> --man-dir\` writes, each in its own section."
+    echo "    %w[$*].each do |binary|"
+    cat <<'FORMULA'
+      man_dir = buildpath/"man-dir"/binary
+      man_dir.mkpath
+      system bin/binary, "--man-dir", man_dir
+      raise "#{binary}: --man-dir wrote no #{binary}.1" unless (man_dir/"#{binary}.1").size?
+
+      man_dir.children.sort.each do |page|
+        file = page.basename.to_s
+        section = file[/\A[^.].*\.([1-9])\z/m, 1]
+        is_page = page.file? && !page.symlink? && page.size?
+        raise "#{binary}: --man-dir wrote '#{file}', which is not a man page" if section.nil? || !is_page
+
+        section_dir = man/"man#{section}"
+        if (section_dir/file).exist?
+          raise "#{binary}: --man-dir wrote '#{file}', which another binary already installed"
+        end
+
+        section_dir.install page
+      end
+    end
+FORMULA
+  fi
+}
+
 # Prints the generated formula.
 #   render_generated <name> <version> <description> <homepage> <license>
 #     <binaries> <completions> <man> <repository> <asset-pattern> <targets>
-#     <checksums>
-# <license> and <binaries> are whitespace-separated, several licenses meaning
-# any of them; <checksums> is whitespace-separated `<target>=<sha256>` pairs,
-# one per target; <completions> and <man> are "true" or "false".
+#     <checksums> [<doc-binaries>]
+# <license>, <binaries> and <doc-binaries> are whitespace-separated, several
+# licenses meaning any of them; <checksums> is whitespace-separated
+# `<target>=<sha256>` pairs, one per target; <completions> is "true" or "false",
+# and <man> either or "dir"; <doc-binaries>, those the two run, is <name> when
+# empty.
 render_generated() {
   local name="$1" version="$2" description="$3" homepage="$4" license="$5"
   local binaries="$6" completions="$7" man="$8" repository="$9"
-  local pattern="${10}" targets="${11}" checksums="${12}"
+  local pattern="${10}" targets="${11}" checksums="${12}" doc_binaries="${13:-$1}"
   local bin os only_os="" oses base one=""
   local -a words=()
   # `read -d ''` takes the whole string, newlines included, as the lists are
@@ -390,16 +450,8 @@ FORMULA
   for bin in "${words[@]}"; do
     printf '    bin.install "%s"\n' "$bin"
   done
-  if [ "$completions" = true ]; then
-    cat <<FORMULA
-    # Default shells and shell_parameter_format: bash, zsh and fish, with the
-    # shell name appended: \`$name --completions bash|zsh|fish\`.
-    generate_completions_from_executable(bin/"$name", "--completions")
-FORMULA
-  fi
-  if [ "$man" = true ]; then
-    echo "    (man1/\"$name.1\").write Utils.safe_popen_read(bin/\"$name\", \"--man\")"
-  fi
+  read -r -d '' -a words <<<"$doc_binaries" || true
+  render_docs "${words[@]}"
   cat <<FORMULA
   end
 

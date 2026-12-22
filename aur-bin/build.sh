@@ -24,8 +24,11 @@
 #                      empty is Cargo's bin targets, else the name
 #   INPUT_DEPENDS      whitespace-separated run-time packages
 #   INPUT_OPTDEPENDS   one `package: reason` per line
-#   INPUT_COMPLETIONS  "true" installs `<name> --completions <shell>` output
-#   INPUT_MAN          "true" installs `<name> --man` output as a man page
+#   INPUT_COMPLETIONS  "true" installs `<binary> --completions <shell>` output
+#   INPUT_MAN          "true" installs `<binary> --man` output as a man page,
+#                      "dir" every page `<binary> --man-dir <DIR>` writes
+#   INPUT_DOC_BINARIES whitespace-separated binaries completions and man run;
+#                      empty is the name
 #   INPUT_PKGREL       the PKGBUILD's pkgrel (generated)
 #   INPUT_ASSET        release asset name with {NAME}, {VERSION} and {ARCH}
 #   INPUT_ARCHES       whitespace-separated architectures the release ships:
@@ -70,6 +73,7 @@ depends=${INPUT_DEPENDS:-}
 optdepends=${INPUT_OPTDEPENDS:-}
 completions=${INPUT_COMPLETIONS:-}
 man=${INPUT_MAN:-}
+doc_binaries=${INPUT_DOC_BINARIES:-}
 pkgrel=${INPUT_PKGREL:-1}
 asset_pattern=${INPUT_ASSET:-}
 arches=${INPUT_ARCHES:-}
@@ -80,15 +84,19 @@ image=${INPUT_IMAGE:-}
 repository=${GITHUB_REPOSITORY:-}
 base_url=${AUR_BIN_TEST_BASE_URL:-}
 
-normalize_lists arches license binaries depends
+normalize_lists arches license binaries depends doc_binaries
 
 # completions and man may be empty, for Cargo's value; dry_run never is.
-for flag in dry_run completions man; do
+for flag in dry_run completions; do
   case "${!flag}" in
     true | false | '') ;;
     *) fail "${flag//_/-} must be 'true' or 'false', got '${!flag}'" ;;
   esac
 done
+case "$man" in
+  true | false | dir | '') ;;
+  *) fail "man must be 'true', 'false' or 'dir', got '${man}'" ;;
+esac
 
 [ -n "$image" ] || fail "image is empty"
 [[ "$repository" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] ||
@@ -156,6 +164,7 @@ if [ -z "$template" ]; then
   [ -n "$optdepends" ] || optdepends=$CRATE_AUR_OPTDEPENDS
   [ -n "$completions" ] || completions=${CRATE_COMPLETIONS:-false}
   [ -n "$man" ] || man=${CRATE_MAN:-false}
+  [ -n "$doc_binaries" ] || doc_binaries=$CRATE_DOC_BINARIES
   # Unquoted on purpose: whitespace-separated lists.
   for word in $binaries; do
     is_word "$word" || fail "'${word}' is not a valid binary name"
@@ -163,9 +172,10 @@ if [ -z "$template" ]; then
   for word in $depends; do
     is_dependency "$word" || fail "'${word}' is not a valid package name in depends"
   done
-  if [ "$completions" = true ] || [ "$man" = true ]; then
-    [[ " $binaries " == *" $name "* ]] ||
-      fail "completions and man run '${name}' from the tarball, but binaries does not install it"
+  if [ -n "$doc_binaries" ] || [ "$completions" = true ] || [ "$man" != false ]; then
+    if problem=$(doc_binaries_problem "${doc_binaries:-$name}" "$binaries"); then
+      fail "$problem"
+    fi
   fi
   while IFS= read -r entry; do
     [ -z "$entry" ] && continue
@@ -249,7 +259,7 @@ if [ -n "$template" ]; then
 else
   render_generated "$name" "$version" "$pkgrel" "$maintainer" "$description" "$url" \
     "$license" "$depends" "$optdepends" "$binaries" "$completions" "$man" \
-    "$repository" "$asset_pattern" "$arches" "$checksums" >"$scratch/in/PKGBUILD"
+    "$repository" "$asset_pattern" "$arches" "$checksums" "$doc_binaries" >"$scratch/in/PKGBUILD"
 fi
 for file in $files; do
   cp "$file" "$scratch/in/"

@@ -4,6 +4,8 @@
 
 # shellcheck source=../lib/package-checks.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/package-checks.sh"
+# shellcheck source=../lib/man-pages.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/man-pages.sh"
 
 # The longest pkgdesc abuild accepts.
 APK_DESCRIPTION_MAX=128
@@ -23,16 +25,30 @@ is_version() {
   [[ "$1" =~ ^[0-9][0-9A-Za-z._]*$ ]]
 }
 
+# Prints the APKBUILD lines that run the shipped binary and write its output to
+# a file under $srcdir. abuild runs package() with errexit, so a failing binary
+# stops the build there, which a pipeline in a plain `sh` would not; an empty
+# output is refused too.
+#   emit_generated_file <binary> <arguments> <file>
+emit_generated_file() {
+  cat <<APKBUILD
+	"\$srcdir/$1" $2 >"\$srcdir/$3"
+	[ -s "\$srcdir/$3" ] || { echo "$1: $2 produced no output" >&2; return 1; }
+APKBUILD
+}
+
 # Prints the generated APKBUILD.
 #   render_generated <name> <version> <description> <url> <license> <maintainer>
 #     <depends> <binaries> <completions> <man> <source-url> <sha512>
-# <depends> and <binaries> are space-separated; <completions> and <man> are
-# "true" or "false".
+#     [<doc-binaries>]
+# <depends>, <binaries> and <doc-binaries> are space-separated; <completions>
+# is "true" or "false", and <man> either or "dir"; <doc-binaries>, those the two
+# run, is <name> when empty.
 render_generated() {
   local name="$1" version="$2" desc="$3" url="$4" license="$5" maintainer="$6"
   local depends="$7" binaries="$8" completions="$9" man="${10}"
-  local source_url="${11}" sha512="${12}"
-  local asset bin shell
+  local source_url="${11}" sha512="${12}" doc_binaries="${13:-$1}"
+  local asset bin shell prefix
   asset=$(asset_name "$name" "$version")
 
   # \$ in the unquoted heredocs is the APKBUILD's own shell variable.
@@ -52,8 +68,12 @@ APKBUILD
 options="!check !strip"
 source="$asset::$source_url"
 
-package() {
 APKBUILD
+  if [ "$man" = dir ]; then
+    render_man_pages_function true
+    echo
+  fi
+  echo "package() {"
   for bin in $binaries; do
     echo "	install -Dm755 \"\$srcdir/$bin\" \"\$pkgdir/usr/bin/$bin\""
   done
@@ -61,25 +81,31 @@ APKBUILD
 	install -Dm644 "\$srcdir/LICENSE" "\$pkgdir/usr/share/licenses/\$pkgname/LICENSE"
 	install -Dm644 "\$srcdir/README.md" "\$pkgdir/usr/share/doc/\$pkgname/README.md"
 APKBUILD
-  # Written to a file first so a failing binary fails the build, which a
-  # pipeline in a plain `sh` would not.
-  if [ "$completions" = true ]; then
-    for shell in bash zsh fish; do
-      echo "	\"\$srcdir/$name\" --completions $shell >\"\$srcdir/completions.$shell\""
-    done
-    cat <<APKBUILD
-	install -Dm644 "\$srcdir/completions.bash" "\$pkgdir/usr/share/bash-completion/completions/$name"
-	install -Dm644 "\$srcdir/completions.zsh" "\$pkgdir/usr/share/zsh/site-functions/_$name"
-	install -Dm644 "\$srcdir/completions.fish" "\$pkgdir/usr/share/fish/vendor_completions.d/$name.fish"
+  for bin in $doc_binaries; do
+    # The files are the binary's own when it is not the package's: gzip refuses
+    # to write over an earlier one's.
+    prefix=""
+    [ "$bin" = "$name" ] || prefix="$bin."
+    if [ "$completions" = true ]; then
+      for shell in bash zsh fish; do
+        emit_generated_file "$bin" "--completions $shell" "${prefix}completions.$shell"
+      done
+      cat <<APKBUILD
+	install -Dm644 "\$srcdir/${prefix}completions.bash" "\$pkgdir/usr/share/bash-completion/completions/$bin"
+	install -Dm644 "\$srcdir/${prefix}completions.zsh" "\$pkgdir/usr/share/zsh/site-functions/_$bin"
+	install -Dm644 "\$srcdir/${prefix}completions.fish" "\$pkgdir/usr/share/fish/vendor_completions.d/$bin.fish"
 APKBUILD
-  fi
-  if [ "$man" = true ]; then
-    cat <<APKBUILD
-	"\$srcdir/$name" --man >"\$srcdir/man.1"
-	gzip -9 "\$srcdir/man.1"
-	install -Dm644 "\$srcdir/man.1.gz" "\$pkgdir/usr/share/man/man1/$name.1.gz"
+    fi
+    if [ "$man" = true ]; then
+      emit_generated_file "$bin" --man "${prefix}man.1"
+      cat <<APKBUILD
+	gzip -9 "\$srcdir/${prefix}man.1"
+	install -Dm644 "\$srcdir/${prefix}man.1.gz" "\$pkgdir/usr/share/man/man1/$bin.1.gz"
 APKBUILD
-  fi
+    elif [ "$man" = dir ]; then
+      echo "	_install_man_pages $bin"
+    fi
+  done
   cat <<APKBUILD
 }
 

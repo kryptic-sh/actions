@@ -11,7 +11,8 @@ publish.workspace = true
 
 [package.metadata.kryptic]
 completions = true
-man = true
+man = "dir"
+doc-binaries = ["fixtool", "fixtool-extra"]
 
 [package.metadata.kryptic.aur]
 depends = ["glibc"]

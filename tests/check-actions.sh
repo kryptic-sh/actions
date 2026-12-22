@@ -101,22 +101,34 @@ input_block() {
     found && (/^  [a-z][a-z-]*:$/ || /^[^ ]/) { exit }
     found { print }' "$1"
 }
-for input in package working-directory; do
-  want=$(input_block "$root/${packaging[0]}/action.yml" "$input")
-  [ "$(wc -l <<<"$want")" -gt 2 ] || { echo "FAIL: no $input input in ${packaging[0]}/action.yml"; exit 1; }
+# check_alike <input> <action>...: the input is the same in each action as in
+# the first.
+check_alike() {
+  local input="$1" first="$2" want env_name action yml got
+  shift
+  want=$(input_block "$root/$first/action.yml" "$input")
+  [ "$(wc -l <<<"$want")" -gt 2 ] || { echo "FAIL: no $input input in $first/action.yml"; exit 1; }
   env_name=INPUT_$(tr 'a-z-' 'A-Z_' <<<"$input")
-  for action in "${packaging[@]}"; do
+  for action in "$@"; do
     yml="$root/$action/action.yml"
     got=$(input_block "$yml" "$input")
     [ "$got" = "$want" ] || {
-      echo "FAIL: $action's $input input differs from ${packaging[0]}'s"
+      echo "FAIL: $action's $input input differs from $first's"
       diff <(printf '%s\n' "$want") <(printf '%s\n' "$got") || true
       exit 1
     }
     grep -qxF "        $env_name: \${{ inputs.$input }}" "$yml" ||
       { echo "FAIL: $action does not pass $input to its build as $env_name"; exit 1; }
   done
+}
+for input in package working-directory; do
+  check_alike "$input" "${packaging[@]}"
 done
 echo "ok: the packaging actions define package and working-directory alike"
+# Scoop installs no completions or man pages.
+for input in completions man doc-binaries; do
+  check_alike "$input" aur-bin alpine-apk brew-tap
+done
+echo "ok: the actions that install completions and man pages define their inputs alike"
 
 echo "all check-actions tests passed"

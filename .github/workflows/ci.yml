@@ -111,6 +111,19 @@ jobs:
           persist-credentials: false
       - run: tests/brew-tap.sh
 
+  # Installs generated formulas with the runner's Homebrew, from a throwaway
+  # tap: the completions and man pages of the fixture's binaries, and a refusal
+  # for each binary that writes nothing or something that is not a man page.
+  test-brew-tap-install:
+    name: test brew-tap install
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: tests/brew-tap-install.sh
+
   # Renders the generated manifest against tmxr's, gatr's and lyr's own
   # templates, builds generated and template manifests for one architecture and
   # for both, and pushes to a local bare repository standing in for the bucket.
@@ -2079,6 +2092,7 @@ jobs:
       - test-alpine-apk-script
       - test-aur-bin-script
       - test-brew-tap-script
+      - test-brew-tap-install
       - test-scoop-bucket-script
       - test-crate-metadata-script
       - test-check-actions-script

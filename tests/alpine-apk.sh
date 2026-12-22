@@ -29,6 +29,8 @@ fail() {
 
 # shellcheck source=../alpine-apk/lib.sh
 source "$action/lib.sh"
+# shellcheck source=doc-binaries.sh
+source "$root/tests/doc-binaries.sh"
 
 # --- helpers ---
 check_eq() {
@@ -72,6 +74,11 @@ check_no "text with a newline" is_plain_text $'a\nb'
 check_no "text with a tab" is_plain_text $'a\tb'
 check_no "text with a carriage return" is_plain_text $'a\rb'
 check_no "empty text" is_plain_text ""
+check_no "doc-binaries that the package installs" doc_binaries_problem "a b" "c b a"
+check_eq "a doc binary the package does not install" "$(doc_binaries_problem "a b" "a bc")" \
+  "completions and man run 'b' from the tarball (doc-binaries, by default the name), but binaries does not install it"
+check_eq "a doc binary listed twice" "$(doc_binaries_problem "a b a" "a b")" "doc-binaries lists 'a' twice"
+check_eq "a doc binary with a slash" "$(doc_binaries_problem ../a ../a)" "'../a' is not a valid binary name in doc-binaries"
 check_eq "asset name" "$(asset_name tmxr 1.2.3)" tmxr-v1.2.3-x86_64-unknown-linux-musl.tar.gz
 
 generated=$(render_generated tmxr 1.2.3 "A thing" https://x.invalid MIT "mxaddict <mxaddict@kryptic.sh>" "" "tmxr tmxr-sync" true true https://x.invalid/a.tar.gz abc123)
@@ -125,6 +132,24 @@ installed_paths "$scratch/tmxr-generated" >"$scratch/paths-generated"
 diff "$scratch/paths-template" "$scratch/paths-generated" >"$out" || fail "tmxr: generated APKBUILD installs different files than the template"
 echo "ok: tmxr's generated APKBUILD installs the files of its template"
 
+# package() of what is generated, run by sh as abuild's ash does.
+# render_docs_apkbuild <completions> <man> [<doc-binaries>]
+render_docs_apkbuild() {
+  render_generated fixtool 1.0.0 d https://x.invalid MIT "M <m@x.invalid>" "" "fixtool fixtool-extra" "$1" "$2" \
+    https://x.invalid/a.tar.gz abc "${3:-}"
+}
+render_docs_apkbuild true dir "fixtool fixtool-extra" >"$scratch/docs-apkbuild"
+check_doc_package sh "$scratch/docs-apkbuild" "$scratch/docs-run" .gz
+render_docs_apkbuild true true "fixtool fixtool-extra" >"$scratch/docs-apkbuild"
+check_silent_binary sh "$scratch/docs-apkbuild" "$scratch/docs-run" "--completions bash"
+run_rendered_package sh "$scratch/docs-apkbuild" "$scratch/docs-run" >"$out" 2>&1 || fail "package() failed with man set to true"
+check_eq "each binary's one man page" "$(files_under "$scratch/docs-run/pkg/usr/share/man" | tr '\n' ' ')" \
+  "man1/fixtool-extra.1.gz man1/fixtool.1.gz "
+render_docs_apkbuild false true >"$scratch/docs-apkbuild"
+check_silent_binary sh "$scratch/docs-apkbuild" "$scratch/docs-run" --man
+if grep -qF 'fixtool-extra" --' "$scratch/docs-apkbuild"; then fail "a binary that doc-binaries does not list is run"; fi
+echo "ok: doc-binaries defaults to the name"
+
 # --- the script's refusals, which stop before any container starts ---
 # run_script <env assignments...>: build.sh in a scratch directory.
 mkdir "$scratch/cwd" "$scratch/bin"
@@ -167,6 +192,7 @@ expect_fail "dry run with no tag and no version" "set version" INPUT_DRY_RUN=tru
 expect_fail "missing template" "template '$scratch/nope.in' does not exist" INPUT_DRY_RUN=true INPUT_TARBALL="$scratch/fixture.tar.gz" INPUT_TEMPLATE="$scratch/nope.in"
 expect_fail "bad dry-run flag" "dry-run must be 'true' or 'false'" INPUT_DRY_RUN=yes
 expect_fail "bad completions flag" "completions must be 'true' or 'false'" INPUT_COMPLETIONS=1
+expect_fail "bad man flag" "man must be 'true', 'false' or 'dir', got 'on'" INPUT_MAN=on
 # The bare fixture crate has no description, authors or license.
 bare=("INPUT_WORKING_DIRECTORY=$crates/workspace" INPUT_PACKAGE=bare)
 expect_fail "no description in the input or Cargo" \
@@ -191,6 +217,19 @@ expect_fail "a real run whose Cargo version is not the tag's" \
 expect_fail "maintainer with a newline" "maintainer" $'INPUT_MAINTAINER=a\nb'
 expect_fail "maintainer with a dollar" "maintainer" $'INPUT_MAINTAINER=a $(cmd)'
 expect_fail "binary with a slash" "not a valid package or binary name" INPUT_BINARIES=../x
+expect_fail "completions without the named binary" "binaries does not install it" \
+  INPUT_BINARIES=other INPUT_COMPLETIONS=true
+expect_fail "man without the named binary" "binaries does not install it" INPUT_BINARIES=other INPUT_MAN=true
+expect_fail "man pages from a directory without the named binary" "binaries does not install it" \
+  INPUT_BINARIES=other INPUT_MAN=dir
+expect_fail "a doc binary that is not installed" "completions and man run 'other' from the tarball" \
+  INPUT_BINARIES=fixtool INPUT_MAN=true "INPUT_DOC_BINARIES=fixtool other"
+expect_fail "a doc binary that is not installed, with nothing to run it for" "binaries does not install it" \
+  INPUT_BINARIES=fixtool INPUT_DOC_BINARIES=other
+expect_fail "a doc binary with a slash" "is not a valid binary name in doc-binaries" \
+  INPUT_COMPLETIONS=true INPUT_DOC_BINARIES=../x
+expect_fail "a doc binary listed twice" "doc-binaries lists 'fixtool' twice" \
+  INPUT_COMPLETIONS=true "INPUT_DOC_BINARIES=fixtool fixtool"
 expect_fail "unfilled template placeholder" "unfilled placeholder" INPUT_DRY_RUN=true INPUT_TARBALL="$scratch/fixture.tar.gz" INPUT_TEMPLATE="$fixtures/template-bad/APKBUILD.in"
 [ ! -e "$scratch/docker-calls" ] || fail "a refusal still started a container: $(cat "$scratch/docker-calls")"
 echo "ok: no refusal started a container"
@@ -207,6 +246,9 @@ expect_fail "a template without the missing values' placeholders" "found 0" "${d
   "${bare[@]}" INPUT_DESCRIPTION= INPUT_LICENSE= INPUT_MAINTAINER= INPUT_TEMPLATE="$fixtures/template/APKBUILD.in"
 expect_fail "a template with a description placeholder, and no description" "description is not set" \
   "${dry[@]}" "${bare[@]}" INPUT_DESCRIPTION= INPUT_TEMPLATE="$fixtures/template-metadata/APKBUILD.in"
+# A list on several lines is a list: the named binary is found in it.
+expect_fail "binaries on several lines" "found 0" "${dry[@]}" $'INPUT_BINARIES=fixtool-extra\nfixtool\n' \
+  $'INPUT_DOC_BINARIES=fixtool\nfixtool-extra\n' INPUT_MAN=true
 # The metadata placeholders, and the generated APKBUILD, hold the inputs where
 # given and Cargo's values otherwise. The log shows the APKBUILD the container
 # would have read.
@@ -227,7 +269,9 @@ for source in template generated; do
     has_line "$scratch/filled" 'depends="tzdata"'
     has_line "$scratch/filled" $'\tinstall -Dm755 "$srcdir/fixtool-extra" "$pkgdir/usr/bin/fixtool-extra"'
     has_line "$scratch/filled" $'\t"$srcdir/fixtool" --completions zsh >"$srcdir/completions.zsh"'
-    has_line "$scratch/filled" $'\t"$srcdir/fixtool" --man >"$srcdir/man.1"'
+    has_line "$scratch/filled" $'\t"$srcdir/fixtool-extra" --completions zsh >"$srcdir/fixtool-extra.completions.zsh"'
+    has_line "$scratch/filled" $'\t_install_man_pages fixtool'
+    has_line "$scratch/filled" $'\t_install_man_pages fixtool-extra'
   fi
   echo "ok: a ${source} APKBUILD holds Cargo's values"
   expect_fail "a ${source} APKBUILD's metadata, from the inputs" "found 0" "${dry[@]}" \
@@ -278,6 +322,28 @@ for image in "$default_image" "$old_image"; do
   done
 done
 build_mode "$default_image" cargo
+# abuild fails the build when a binary writes nothing, or no man page.
+# broken_build <image> <what> <fragment> <fixtool> <input>...
+broken_build() {
+  local image="$1" what="$2" fragment="$3"
+  rm -rf "$scratch/cwd" "$scratch/broken" && mkdir "$scratch/cwd"
+  doc_release "$scratch/broken" "$4"
+  tar -C "$scratch/broken" -czf "$scratch/broken.tar.gz" fixtool fixtool-extra LICENSE README.md
+  shift 4
+  expect_fail "$what" "$fragment" INPUT_DRY_RUN=true INPUT_TARBALL="$scratch/broken.tar.gz" INPUT_IMAGE="$image" \
+    INPUT_BINARIES="fixtool fixtool-extra" "$@"
+}
+broken_build "$default_image" "abuild with empty completions" "fixtool: --completions bash produced no output" \
+  "$silent_fixtool" INPUT_COMPLETIONS=true
+broken_build "$default_image" "abuild with an empty man page" "fixtool: --man produced no output" \
+  "$silent_fixtool" INPUT_MAN=true
+for image in "$default_image" "$old_image"; do
+  broken_build "$image" "abuild with no man page in the directory" "fixtool: --man-dir wrote no fixtool.1" \
+    "$silent_fixtool" INPUT_MAN=dir
+done
+broken_build "$default_image" "abuild with a file that is not a page" \
+  "fixtool: --man-dir wrote 'README', which is not a man page" \
+  "$(broken_fixtool 'echo x >fixtool.1; echo x >README')" INPUT_MAN=dir
 # A dry run uploads nothing and never reaches the network for the asset.
 [ ! -e "$scratch/gh-calls" ] || fail "a dry run called gh"
 

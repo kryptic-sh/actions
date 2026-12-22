@@ -17,8 +17,11 @@
 #   INPUT_BINARIES     whitespace-separated binaries to install in /usr/bin;
 #                      empty is Cargo's bin targets, else the name
 #   INPUT_DEPENDS      whitespace-separated run-time packages
-#   INPUT_COMPLETIONS  "true" installs `<name> --completions <shell>` output
-#   INPUT_MAN          "true" installs `<name> --man` output as a man page
+#   INPUT_COMPLETIONS  "true" installs `<binary> --completions <shell>` output
+#   INPUT_MAN          "true" installs `<binary> --man` output as a man page,
+#                      "dir" every page `<binary> --man-dir <DIR>` writes
+#   INPUT_DOC_BINARIES whitespace-separated binaries completions and man run;
+#                      empty is the name
 #   INPUT_TEMPLATE     a repo's APKBUILD.in, used instead of generating one;
 #                      regular files beside it are copied beside the APKBUILD
 #   INPUT_TARBALL      dry-run only: the local tarball to build from
@@ -52,19 +55,26 @@ binaries=${INPUT_BINARIES:-}
 depends=${INPUT_DEPENDS:-}
 completions=${INPUT_COMPLETIONS:-}
 man=${INPUT_MAN:-}
+doc_binaries=${INPUT_DOC_BINARIES:-}
 template=${INPUT_TEMPLATE:-}
 tarball=${INPUT_TARBALL:-}
 dry_run=${INPUT_DRY_RUN:-false}
 image=${INPUT_IMAGE:-}
 repository=${GITHUB_REPOSITORY:-}
 
+normalize_lists binaries doc_binaries
+
 # completions and man may be empty, for Cargo's value; dry_run never is.
-for flag in dry_run completions man; do
+for flag in dry_run completions; do
   case "${!flag}" in
     true | false | '') ;;
     *) fail "${flag//_/-} must be 'true' or 'false', got '${!flag}'" ;;
   esac
 done
+case "$man" in
+  true | false | dir | '') ;;
+  *) fail "man must be 'true', 'false' or 'dir', got '${man}'" ;;
+esac
 
 [ -n "$image" ] || fail "image is empty"
 [ -n "$name" ] || name=${repository#*/}
@@ -123,11 +133,19 @@ if [ -z "$template" ]; then
   [ -n "$depends" ] || depends=$CRATE_ALPINE_DEPENDS
   [ -n "$completions" ] || completions=${CRATE_COMPLETIONS:-false}
   [ -n "$man" ] || man=${CRATE_MAN:-false}
+  [ -n "$doc_binaries" ] || doc_binaries=$CRATE_DOC_BINARIES
 fi
 # Unquoted on purpose: whitespace-separated lists.
 for word in $binaries $depends; do
   is_word "$word" || fail "'${word}' is not a valid package or binary name"
 done
+if [ -z "$template" ]; then
+  if [ -n "$doc_binaries" ] || [ "$completions" = true ] || [ "$man" != false ]; then
+    if problem=$(doc_binaries_problem "${doc_binaries:-$name}" "$binaries"); then
+      fail "$problem"
+    fi
+  fi
+fi
 
 asset=$(asset_name "$name" "$version")
 
@@ -170,7 +188,8 @@ if [ -n "$template" ]; then
   fi
 else
   render_generated "$name" "$version" "$description" "$url" "$license" "$maintainer" \
-    "$depends" "$binaries" "$completions" "$man" "$source_url" "$sha512" >"$scratch/in/APKBUILD"
+    "$depends" "$binaries" "$completions" "$man" "$source_url" "$sha512" \
+    "$doc_binaries" >"$scratch/in/APKBUILD"
 fi
 echo "::group::APKBUILD"
 cat "$scratch/in/APKBUILD"
