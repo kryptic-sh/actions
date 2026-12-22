@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-22
+
 ### Added
 
 - `alpine-apk`, `aur-bin`, `brew-tap`: `man` takes a third value, `dir` (`"dir"`
@@ -22,7 +24,7 @@ and this project adheres to
   documented binary. The default is still the one called `<name>`. Each must be
   among `binaries`, and two that write a man page of the same name fail the
   package build. `scoop-bucket` accepts both new metadata values and ignores
-  them; an older release of any of the four actions refuses them, so move the
+  them; a 0.8.x release of any of the four actions refuses them, so move the
   pins first or in the same commit.
 
 ### Changed
@@ -526,7 +528,8 @@ and this project adheres to
   not expanded), `token` (default `github.token`, needs contents write),
   `overwrite`, `dry-run` (print the body and file list, create nothing).
 
-[Unreleased]: https://github.com/kryptic-sh/actions/compare/v0.8.1...HEAD
+[Unreleased]: https://github.com/kryptic-sh/actions/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/kryptic-sh/actions/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/kryptic-sh/actions/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/kryptic-sh/actions/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/kryptic-sh/actions/compare/v0.6.4...v0.7.0
