@@ -4,6 +4,51 @@ Open decisions, deferred work, declined alternatives and coverage notes. When an
 item ships, delete it here rather than marking it done (`CHANGELOG.md` and
 `git log` hold shipped history).
 
+## Write a refactor plan: file sizes, seams and names (asked by the owner, 2026-12-23)
+
+The organisation rules in `AGENTS.md` (File size, Finding a seam, Splitting is a
+move) apply here to the workflow and the shell scripts. This asks for a plan in
+`docs/plan/`, listed in its index, not for the refactor itself. No earlier entry
+or plan covers a split.
+
+Measured with `wc -l` on 2026-12-23; measure again when planning.
+
+- `.github/workflows/ci.yml`, 2136: past the limit at which production code is
+  split, with several responsibilities: linting, the script test jobs, a
+  self-test per action with its inputs and assertions, the `verdict-fixture-*`
+  jobs and the `ci-result` gate. The step serving a fixture release's checksums
+  is copied through the `aur-bin`, `brew-tap` and `scoop-bucket` self-tests.
+- `crates-publish/publish.sh`, 634: over the comfortable size, holding input
+  checks, the publish order, the crates.io index and API client, the comparison
+  with a published crate (`differing_files`), the retries (`publish_crate`) and
+  the preflight, dry run and publish flow.
+- `brew-tap/lib.sh`, 477: under it, but holding name and target checks, formula
+  rendering and reading a formula back (`formula_pairs`, `url_block`).
+- `aur-bin/build.sh` (321), `brew-tap/build.sh` (321) and
+  `scoop-bucket/build.sh` (295): each runs its phases as one top-level script,
+  and each defines its own `fail`, `uses` and `fetch_checksum`.
+- `README.md`, 1469: documentation, with a section per action.
+- The test scripts are all under the test limit; the largest is
+  `tests/brew-tap.sh` at 800.
+
+The plan must settle:
+
+- Whether the size limits cover workflow YAML and `README.md`.
+- How `ci.yml` splits: reusable workflows per action, shell moved into `tests/`,
+  or both. `needs` only reaches jobs of the same workflow, so `ci-result` has to
+  keep seeing every result, and it keeps its own `jq` (see Considered and
+  declined). Moved jobs may be reported under other names: check what the
+  repository settings require, which the tree does not show.
+- Whether the copied server step becomes one script first, in its own commit.
+- The seams and shared state for `publish.sh` and `brew-tap/lib.sh`
+  (`tests/brew-tap.sh` sources the latter), and whether the `build.sh` files are
+  cut at their phases, with shared helpers in `lib/`.
+- Names for the new files, one or two words for what each owns, and the slices,
+  one source file each.
+- The proof for each slice: the same jobs, matrix legs and checks before and
+  after, the test scripts green, and the shellcheck line in `ci.yml` covering
+  every new directory (`tests/*.sh` does not reach a subdirectory).
+
 ## Next up (left at the 2026-12-13 wrap-up)
 
 - **Migration wave 0 (plan 06):** hjkl, hodl, inbx and sqeel are migrated, and
@@ -48,6 +93,8 @@ item ships, delete it here rather than marking it done (`CHANGELOG.md` and
 
 ## Decisions and deferred work
 
+- **The README's "Development" list omits test scripts CI runs:**
+  `tests/brew-tap.sh`, `tests/scoop-bucket.sh` and `tests/crate-metadata.sh`.
 - **The brew-tap README's per-repo migration notes are stale.** (2026-12-22.)
   The "Generated" and "Template" bullets in the brew-tap section, and the notes
   near them, still say gatr's, hudr's and grft's templates use `on_arm` and
