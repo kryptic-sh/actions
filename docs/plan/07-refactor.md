@@ -98,7 +98,7 @@ until its pin moves.
 | ------------------- | ----------------- | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `extra-clippy-args` | `clippy-args`     | input | `rust-checks` in `ci.yml` of crcbl, dsplr, gatr, gpur, grft, heapr, hjkl, hrdr, hudr, inbx, krypt, langr, lyr, pikr, rngr, sqeel, tikr, tmxr, ttyr; dsplr's `.github/scripts/test-scope-pr.py`, which asserts that step's inputs; hrdr's `docs/release.md` |
 | `save-if`           | `cache-save-if`   | input | only under `uses: …/rust-checks`: three steps in crcbl's `ci.yml`, one in infr's `ci.yml`. The other `save-if` keys there belong to `Swatinem/rust-cache` and stay                                                                                         |
-| `index-wait`        | `index-wait-secs` | input | none passes it; the [backlog](../backlog.md) plans crcbl passing it                                                                                                                                                                                        |
+| `index-wait`        | `index-wait-secs` | input | none passes it; crcbl's backlog plans to pass it                                                                                                                                                                                                           |
 
 `clippy-args` joins `clippy-feature-sets` under one family prefix, as
 `nextest-args` is. `cache-save-if` is what `rust-setup` calls the same setting.
@@ -153,11 +153,11 @@ rightly set nothing. What is left:
 - **Unquoted list loops.** 38 loops
   (`git grep -nE '^\s*for [a-z_]+ in (\$[A-Za-z0-9_{]+ ?)+; do' -- ':!tests' | wc -l`)
   split a string and also expand globs. Each list is read once into an array.
-  Where an unvalidated input goes through one, this is a
-  [backlog](../backlog.md) bug.
+  Where an unvalidated input goes through one, it is a bug (slice 27).
 - **Booleans as strings.** `rust-checks` does not validate `fmt`, `doc`,
-  `audit`, `deny`, `machete` or `doc-tests` ([backlog](../backlog.md)). The fix
-  is a bug fix, and lands before slice 1.
+  `audit`, `deny`, `machete` or `doc-tests`
+  ([backlog](../backlog/rust-checks-misspelt-boolean.md)). The fix is a bug fix,
+  and lands before slice 1.
 - **Shell inside `action.yml`,** which neither shellcheck nor actionlint reads:
   the toolchain sync step, twice (`rust-setup`, `rust-checks`), and the
   `RUSTDOCFLAGS` lines of the `doc` step. They become
@@ -174,8 +174,10 @@ rightly set nothing. What is left:
 
 Each slice is one coder and one review. A move commit only moves, one move per
 commit. A moved function keeps its old path: the old file sources the new one.
-The two bug fixes are backlog entries, placed here because of their order. Each
-comes with a test seen to fail first and a changelog line.
+The two bug fixes are backlog items
+([boolean](../backlog/rust-checks-misspelt-boolean.md),
+[formula test](../backlog/brew-tap-formula-test-binary.md)), placed here because
+of their order. Each comes with a test seen to fail first and a changelog line.
 
 **Fix A, before slice 1 and any rename:** `rust-checks` refuses a misspelt
 boolean. `fmt`, `doc`, `audit`, `deny` and `machete` take `true`, `false` or
@@ -298,8 +300,13 @@ old name finding only the changelog and any refusal of it.
 Idiom.
 
 27. **List loops into arrays.** A test with a glob in `binaries` and `depends`,
-    seen to fail first. Closes that backlog entry. `aur-bin`'s `files` loop
-    expands globs too, so a changelog line says `files` no longer does.
+    seen to fail first. The bug: the `for word in $binaries` and `$depends`
+    loops of the `build.sh` files (and `$license`, and `doc_binaries_problem`)
+    expand globs against the working directory, while the rendered file takes
+    the text as written, so `lib?` passes when a file `libs` exists and `lib?`
+    is what gets written (bash behaviour checked with a stand-alone loop). It
+    needs a matching file and an odd input. `aur-bin`'s `files` loop expands
+    globs too, so a changelog line says `files` no longer does.
 
 ## What breaks silently here
 
@@ -345,8 +352,7 @@ change in `lib/` or the harness; prettier on changed markdown.
 Only CI proves: the self-test jobs (the only thing that runs `action.yml`), the
 macOS and Windows legs, and the reusable-workflow wiring. `tests/alpine-apk.sh`
 and `tests/aur-bin.sh` need docker, and `tests/brew-tap-install.sh` Homebrew. No
-slice can prove a real push or publish; those stay the coverage gaps in the
-[backlog](../backlog.md).
+slice can prove a real push or publish; only a caller's release does.
 
 ## Order against other plans and open branches
 
@@ -355,8 +361,7 @@ No branch but `main` and no pull request is open (2026-12-23).
 - [04 — `release-verify`](04-release-verify.md): do slices 1 to 4 first, so its
   self-test starts as `test-release-verify.yml`. After slice 16 it uses
   `lib/report.sh`.
-- [06 — migrating the org's repos](06-migration.md): slices 25 and 26 change
-  callers. Land them early in that migration's next round, before more repos
+- Slices 25 and 26 change callers. Land them early, before more repositories
   copy the old names; each caller renames the key in the commit that moves its
   pin.
 
@@ -364,12 +369,13 @@ No branch but `main` and no pull request is open (2026-12-23).
 
 - `README.md` and `CHANGELOG.md`: documentation, outside the size limits.
 - Test scripts: all under the test limit.
-- `ci-result`'s inline `jq`: the backlog records why.
+- `ci-result`'s inline `jq`: [declined](../declined.md) records why.
 - `github-release/release.sh`, `resolve-toolchain.sh`, the verdict scripts: one
   job each, read top to bottom.
 - The `${{ a || b }}` output chains in the self-tests: a move changes nothing,
   and one step per mode keeps each mode readable.
-- The downgrade and push-race entries of the backlog: behaviour, not structure.
+- The [downgrade and push race](../backlog/publish-downgrade-and-race.md):
+  behaviour, not structure.
 
 ## Decisions for the owner
 

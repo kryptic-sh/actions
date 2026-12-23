@@ -864,7 +864,8 @@ zip):
 - **Neither**: buffr. Its zips are named `buffr-<version>-x64.zip` and
   `-arm64.zip` (no `v`, no target triple), which `asset` cannot say, and its
   manifest has `shortcuts`; the action fetches the checksums under `asset` and
-  `targets`, so a template alone does not help. See the backlog.
+  `targets`, so a template alone does not help. See
+  [the backlog item](docs/backlog/buffr-own-publish-steps.md).
 
 ```yaml
 scoop:
@@ -1444,13 +1445,19 @@ jobs:
           token: ${{ secrets.CARGO_REGISTRY_TOKEN }}
 ```
 
+A job that publishes to crates.io, the AUR, the tap or the bucket should run on
+a `v*` ref only (a `workflow_dispatch` from a tag included), after every check
+job, and name a `release` environment whose deployment policy allows `v*` tags
+alone, with no reviewers; add the policy only once every job that names the
+environment is gated on a tag ref.
+
 Rehearse on pushes to `main` in a separate job, without the `release`
-environment, so no approval or secret is involved (`crates-publish` needs no
-token in a dry run). Once a version is published, the rehearsal compares it with
-the tree and leaves it out, so it only rehearses the crates that are not yet on
-crates.io. Between cuts it stays green, with a warning for each published crate
-whose sources changed; once a crate has an unpublished version, such a change
-fails it:
+environment, so no secret is involved (`crates-publish` needs no token in a dry
+run). Once a version is published, the rehearsal compares it with the tree and
+leaves it out, so it only rehearses the crates that are not yet on crates.io.
+Between cuts it stays green, with a warning for each published crate whose
+sources changed; once a crate has an unpublished version, such a change fails
+it:
 
 ```yaml
 rehearse-release:
@@ -1520,8 +1527,9 @@ tests/warnings-fixture.sh deny   # needs cargo 1.97 or later
 tests/miri-fixtures.sh
 ```
 
-The plan and open decisions are in [`docs/plan/`](docs/plan/00-index.md) and
-[`docs/backlog.md`](docs/backlog.md).
+Plans are in [`docs/plan/`](docs/plan/README.md), open work and decisions in
+[`docs/backlog/`](docs/backlog/README.md), and declined ideas in
+[`docs/declined.md`](docs/declined.md).
 
 ## License
 
