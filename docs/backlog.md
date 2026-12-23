@@ -4,51 +4,6 @@ Open decisions, deferred work, declined alternatives and coverage notes. When an
 item ships, delete it here rather than marking it done (`CHANGELOG.md` and
 `git log` hold shipped history).
 
-## Write a refactor plan: file sizes, seams and names (asked by the owner, 2026-12-23)
-
-The organisation rules in `AGENTS.md` (File size, Finding a seam, Splitting is a
-move) apply here to the workflow and the shell scripts. This asks for a plan in
-`docs/plan/`, listed in its index, not for the refactor itself. No earlier entry
-or plan covers a split.
-
-Measured with `wc -l` on 2026-12-23; measure again when planning.
-
-- `.github/workflows/ci.yml`, 2136: past the limit at which production code is
-  split, with several responsibilities: linting, the script test jobs, a
-  self-test per action with its inputs and assertions, the `verdict-fixture-*`
-  jobs and the `ci-result` gate. The step serving a fixture release's checksums
-  is copied through the `aur-bin`, `brew-tap` and `scoop-bucket` self-tests.
-- `crates-publish/publish.sh`, 634: over the comfortable size, holding input
-  checks, the publish order, the crates.io index and API client, the comparison
-  with a published crate (`differing_files`), the retries (`publish_crate`) and
-  the preflight, dry run and publish flow.
-- `brew-tap/lib.sh`, 477: under it, but holding name and target checks, formula
-  rendering and reading a formula back (`formula_pairs`, `url_block`).
-- `aur-bin/build.sh` (321), `brew-tap/build.sh` (321) and
-  `scoop-bucket/build.sh` (295): each runs its phases as one top-level script,
-  and each defines its own `fail`, `uses` and `fetch_checksum`.
-- `README.md`, 1469: documentation, with a section per action.
-- The test scripts are all under the test limit; the largest is
-  `tests/brew-tap.sh` at 800.
-
-The plan must settle:
-
-- Whether the size limits cover workflow YAML and `README.md`.
-- How `ci.yml` splits: reusable workflows per action, shell moved into `tests/`,
-  or both. `needs` only reaches jobs of the same workflow, so `ci-result` has to
-  keep seeing every result, and it keeps its own `jq` (see Considered and
-  declined). Moved jobs may be reported under other names: check what the
-  repository settings require, which the tree does not show.
-- Whether the copied server step becomes one script first, in its own commit.
-- The seams and shared state for `publish.sh` and `brew-tap/lib.sh`
-  (`tests/brew-tap.sh` sources the latter), and whether the `build.sh` files are
-  cut at their phases, with shared helpers in `lib/`.
-- Names for the new files, one or two words for what each owns, and the slices,
-  one source file each.
-- The proof for each slice: the same jobs, matrix legs and checks before and
-  after, the test scripts green, and the shellcheck line in `ci.yml` covering
-  every new directory (`tests/*.sh` does not reach a subdirectory).
-
 ## Next up (left at the 2026-12-13 wrap-up)
 
 - **Migration wave 0 (plan 06):** hjkl, hodl, inbx and sqeel are migrated, and
@@ -91,6 +46,34 @@ The plan must settle:
   owner's go-ahead; values cannot be read back to compare, so do it repo by repo
   once a release has proven the environment value works.
 
+## Bugs found while planning, not fixed (2026-12-23)
+
+All three were found by reading the code; no action was run to reproduce them.
+
+- **A misspelt `rust-checks` boolean turns a check off silently.** `fmt`, `doc`,
+  `audit`, `deny`, `machete` and `doc-tests` are compared with `'true'` in the
+  steps' `if:` and never validated, so `yes` or `1` skips the check, and
+  `verdict.sh` passes a skipped one. `run.sh --validate` refuses bad values for
+  `all-features` and `no-default-features` only. The fix: validate all of them
+  in the `pins` step. `fmt`, `doc`, `audit`, `deny` and `machete` take `true`,
+  `false` or empty (callers pass expressions that can be empty). `doc-tests`
+  defaults to `true`, so an empty value skips it today and must be refused. It
+  lands before slice 1 of plan 07.
+- **The generated `brew-tap` formula tests a binary it may not install.**
+  `render_generated` (`brew-tap/lib.sh`) writes
+  `shell_output("#{bin}/<name> --version")`, and `brew-tap/build.sh` does not
+  require `<name>` among `binaries`. For a package whose binaries are named
+  otherwise, the push succeeds and `brew test` fails. It lands before slice 7 of
+  plan 07.
+- **Package list inputs are validated after glob expansion.** The
+  `for word in $binaries` and `$depends` loops in the `build.sh` files (and
+  `$license`, and `doc_binaries_problem`) expand globs against the working
+  directory, while the rendered file takes the text as written. `lib?` passes
+  when a file `libs` exists, and `lib?` is what gets written (bash behaviour
+  checked with a stand-alone loop). It needs a matching file and an odd input.
+  `aur-bin`'s `files` loop expands globs too. Plan 07 slice 27 fixes it, with a
+  changelog line saying `files` no longer expands them.
+
 ## Decisions and deferred work
 
 - **The README's "Development" list omits test scripts CI runs:**
@@ -102,13 +85,9 @@ The plan must settle:
   arm-only since the Intel macOS drop (one url outside any branch), and the
   repos are moving their channel values to Cargo in the v0.8.0 repin. Rewrite or
   drop those notes once the repins land, so they describe the repos as they are.
-- **Tag pins are trusted, not enforced.** Callers pin `kryptic-sh/actions` by
-  exact tag (the owner's decision), so a re-pointed tag here would reach a
-  caller's `publish-crates` job, which holds `CARGO_REGISTRY_TOKEN`, and the
-  jobs that hand `AUR_SSH_KEY`, `BREW_SSH_KEY` and `SCOOP_SSH_KEY` to the
-  `ssh-key` input of `aur-bin`, `brew-tap` and `scoop-bucket`. Tags are never
-  moved by policy, and nothing enforces it. Option, the owner's call: a tag
-  protection rule (or ruleset) on `v*` forbidding update and deletion.
+- **Release tags are protected (settled 2026-12-22).** Rulesets on `v*` forbid
+  update and deletion with no bypass, and only admins create them. Callers pin
+  commit SHAs, so a moved tag would not reach them.
 - **`rust-setup` has no macOS self-test.** The self-test job runs a toolchain
   file on `ubuntu-latest` and `windows-latest` only; the README's runner note
   says so. Nothing in the script looks GNU-only (`pwd -P`, `dirname --`, POSIX

@@ -15,3 +15,5 @@ its phase file, with its status. Open decisions and deferred work live in the
   and wave 2's gpur, lyr, dsplr, crcbl, gatr and hudr are migrated on their main
   branches, hrdr and grft are in branch CI, and none has released through the
   shared actions yet; wave 3 has not started
+- [07 — refactor: file sizes, seams, names and shell idiom](07-refactor.md) —
+  planned

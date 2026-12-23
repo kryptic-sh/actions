@@ -2,7 +2,7 @@
 
 Shared composite GitHub Actions for the `kryptic-sh` repositories. Each action
 is one directory at the repo root, so a caller writes
-`uses: kryptic-sh/actions/<name>@vX.Y.Z`.
+`uses: kryptic-sh/actions/<name>@<sha> # vX.Y.Z`.
 
 | Action                                               | What it does                                                                  |
 | ---------------------------------------------------- | ----------------------------------------------------------------------------- |
@@ -22,8 +22,10 @@ is one directory at the repo root, so a caller writes
 
 ## Using an action
 
-- **Pin an exact tag**, `@vX.Y.Z`. Tags are never moved; Dependabot's
-  `github-actions` ecosystem bumps them.
+- **Pin a release's commit SHA**, with its version in a comment:
+  `@<sha> # vX.Y.Z`. A ruleset keeps `v*` tags from being moved or deleted.
+  Dependabot's `github-actions` ecosystem bumps the pin and the comment. The
+  examples show the tag for readability; use its SHA.
 - **Secrets are inputs.** A composite action cannot read `secrets`, so the
   caller passes `token: ${{ secrets.CARGO_REGISTRY_TOKEN }}`.
 - **Job-level settings stay with the caller:** `environment`, `permissions`,

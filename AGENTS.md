@@ -285,9 +285,11 @@ shellcheck alpine-apk/*.sh aur-bin/*.sh brew-tap/*.sh ci-verdict/*.sh \
   but `clippy-feature-sets` is `INPUT_FEATURE_SETS` and `token` is `GH_TOKEN` in
   `alpine-apk` and `github-release`.
 - Third-party actions are pinned by commit SHA with a `# vX.Y.Z` comment.
-- Callers pin an exact tag, `kryptic-sh/actions/<name>@vX.Y.Z`, never moved:
-  inputs, outputs, defaults and metadata keys are the public API. Exception:
-  breaking changes are `- **Breaking:**` bullets, not a heading.
+- Callers pin a release's commit SHA with its version,
+  `kryptic-sh/actions/<name>@<sha> # vX.Y.Z`. A ruleset keeps `v*` tags from
+  being moved or deleted. Inputs, outputs, defaults and metadata keys are the
+  public API. Exception: breaking changes are `- **Breaking:**` bullets, not a
+  heading.
 - A release is a `docs(changelog): release vX.Y.Z` commit (changelog section and
   links, every `kryptic-sh/actions/…@v` pin in `README.md`), tagged `vX.Y.Z`. No
   job publishes.

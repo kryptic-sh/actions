@@ -2,8 +2,9 @@
 
 Each repo gets its own phase file in its own `docs/plan/`, and one slice that:
 
-- replaces its job steps with `uses: kryptic-sh/actions/<name>@vX.Y.Z` (exact
-  tag; Dependabot's `github-actions` ecosystem bumps it);
+- replaces its job steps with `uses: kryptic-sh/actions/<name>@<sha> # vX.Y.Z`
+  (a release's commit SHA with its version; Dependabot's `github-actions`
+  ecosystem bumps both);
 - follows rngr's and heapr's release jobs: a tag-vs-manifest version check, a
   `github-release` dry run before publishing, `crates-publish`, a crates.io
   check, `github-release` last, and a `rehearse-release` job on `main` running
