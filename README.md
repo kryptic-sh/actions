@@ -1485,19 +1485,21 @@ overridden by an input; `miri` runs on a fixture with undefined behaviour
 clean one; `ci-verdict` runs on a real `needs` of a succeeded and a skipped job
 and on synthetic ones. `docs-lists` is tested on scratch repositories
 (`tests/docs-lists.sh`) and run on a fixture whose lists match and one whose
-lists do not, both on Linux, macOS and Windows. `rust-checks` runs every check
-on a fixture that passes them (`tests/fixtures/rust-checks`) on Linux, macOS and
-Windows, with `all-features` and `nextest-args: --no-fail-fast`, where the docs
-and nextest's JUnit report must show the fixture's feature reached them, and on
-the same fixture with failures planted, where exactly the planted checks must be
-named, with the doc tests off, and with a setup that fails at a refused
-`features` input, at the tool install and at the toolchain, where it must report
-`setup` and the step, and run no check. The check actions run on fixtures that
-pass and fixtures that fail (`tests/fixtures/checks/`: a disallowed licence, a
-lockfile pinning a crate with a RustSec advisory, an unused dependency), and a
-version that is not exact must be refused. The test scripts run locally too
-(`tests/alpine-apk.sh` and `tests/aur-bin.sh` need docker and network;
-`tests/brew-tap-install.sh` needs Homebrew on Linux, and adds and removes a tap;
+lists do not, both on Linux, macOS and Windows; on Linux the scratch
+repositories run a second time with `original-awk`, a newer release of macOS's
+awk. `rust-checks` runs every check on a fixture that passes them
+(`tests/fixtures/rust-checks`) on Linux, macOS and Windows, with `all-features`
+and `nextest-args: --no-fail-fast`, where the docs and nextest's JUnit report
+must show the fixture's feature reached them, and on the same fixture with
+failures planted, where exactly the planted checks must be named, with the doc
+tests off, and with a setup that fails at a refused `features` input, at the
+tool install and at the toolchain, where it must report `setup` and the step,
+and run no check. The check actions run on fixtures that pass and fixtures that
+fail (`tests/fixtures/checks/`: a disallowed licence, a lockfile pinning a crate
+with a RustSec advisory, an unused dependency), and a version that is not exact
+must be refused. The test scripts run locally too (`tests/alpine-apk.sh` and
+`tests/aur-bin.sh` need docker and network; `tests/brew-tap-install.sh` needs
+Homebrew on Linux, and adds and removes a tap;
 `tests/check-fixtures.sh [deny|audit|machete]` needs those tools on `PATH`, and
 network for the advisory database; `tests/miri-fixtures.sh` needs
 `rustup toolchain install nightly --component miri`):

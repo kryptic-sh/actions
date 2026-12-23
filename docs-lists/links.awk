@@ -83,7 +83,7 @@ function flush(   i, n, c, run, depth, opened, from, first, last, rest, target, 
         if (match(target, /[ \t\n]/)) target = substr(target, 1, RSTART - 1)
         head = substr(block, 1, from)
         printf "%d\t%d\t%d\t%s\n", start + gsub(/\n/, "", head), item,
-          from == first && i == last, target
+          (from == first && i == last), target
       }
     }
   }

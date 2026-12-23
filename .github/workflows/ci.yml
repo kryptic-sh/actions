@@ -209,7 +209,9 @@ jobs:
           persist-credentials: false
       - run: tests/ci-verdict.sh
 
-  # docs-lists on scratch repositories, with each runner's own bash and awk.
+  # docs-lists on scratch repositories, with each runner's own bash and awk, and
+  # on Linux again with a newer release of macOS's awk, which refuses syntax that
+  # gawk takes. The macOS leg stays the real check.
   test-docs-lists-script:
     name: test docs-lists script (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -226,6 +228,15 @@ jobs:
         with:
           persist-credentials: false
       - run: tests/docs-lists.sh
+      # Ubuntu's original-awk is a newer release of macOS's "one true awk".
+      - name: Test again with original-awk
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends original-awk
+          mkdir "$RUNNER_TEMP/original-awk"
+          ln -s "$(command -v original-awk)" "$RUNNER_TEMP/original-awk/awk"
+          PATH="$RUNNER_TEMP/original-awk:$PATH" tests/docs-lists.sh
 
   # The actions themselves, as a caller runs them, in dry-run mode. crates.io
   # is queried read-only.
