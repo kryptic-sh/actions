@@ -8,6 +8,16 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- `docs-lists`: fails, naming file and line, when `docs/backlog/README.md` or
+  `docs/plan/README.md` does not match the files beside it: an unlisted file, a
+  relative link to nothing, a file name in the wrong form, a backlog item listed
+  twice, a backlog list line holding more than its link and ticket number
+  (`(#123)` or `(ABC-123)`), or one below the first `##` linking no item. A
+  repository on the `docs/backlog.md` or `docs/plan/00-index.md` layout passes
+  with a notice. Runs on Linux, macOS and Windows; input `working-directory`.
+
 ## [0.9.0] - 2026-12-22
 
 ### Added

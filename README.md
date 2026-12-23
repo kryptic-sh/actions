@@ -19,6 +19,7 @@ is one directory at the repo root, so a caller writes
 | [`rust-checks`](#rust-checks)                        | Runs fmt, doc, clippy, build, nextest, doc tests and more in one job.         |
 | [`miri`](#miri)                                      | Installs nightly with miri and runs `cargo miri test` over the repo.          |
 | [`ci-verdict`](#ci-verdict)                          | One pass/fail verdict over a workflow's `needs`, with a results table.        |
+| [`docs-lists`](#docs-lists)                          | Checks that the backlog and plan lists match the files beside them.           |
 
 ## Using an action
 
@@ -33,10 +34,10 @@ is one directory at the repo root, so a caller writes
 - **Every publishing action takes `dry-run`** (default `false`), so a caller can
   rehearse on pushes to `main` and publish on tags.
 - **Linux runners only** (`ubuntu-latest` and the like), except
-  [`rust-setup`](#rust-setup) and [`rust-checks`](#rust-checks) (below): the
-  scripts use GNU `date` and `sed -i` and bash 4 features. `crates-publish` also
-  needs cargo 1.90 or later, which packages and publishes several `-p` crates at
-  once.
+  [`rust-setup`](#rust-setup), [`rust-checks`](#rust-checks) and
+  [`docs-lists`](#docs-lists) (below): the scripts use GNU `date` and `sed -i`
+  and bash 4 features. `crates-publish` also needs cargo 1.90 or later, which
+  packages and publishes several `-p` crates at once.
 - The caller checks out the repository and installs the toolchain (Rust for
   `crates-publish`, `cargo-deny`, `cargo-audit` and `machete`, which
   [`rust-setup`](#rust-setup) does); those actions do neither. `miri` installs
@@ -1366,6 +1367,58 @@ ci-result:
 
 There are no outputs: the action's own outcome is the verdict.
 
+## docs-lists
+
+Keeps `docs/backlog/README.md` and `docs/plan/README.md` in step with the files
+beside them: a list and its files drift apart, and an item nobody lists is work
+nobody sees. It runs on Linux, macOS and Windows, after a checkout.
+
+```yaml
+- uses: kryptic-sh/actions/docs-lists@v0.10.0
+```
+
+Every problem is reported with its file and line, and then the step fails:
+
+- a `.md` file directly in `docs/backlog/` or `docs/plan/` that the directory's
+  `README.md` does not link, or a directory with no `README.md`;
+- a link in either `README.md` to a file that does not exist. The spelling
+  counts, case included, on every runner;
+- a backlog file whose name is not kebab-case or starts with a number, or a plan
+  file not named `NN-kebab-name.md`;
+- in `docs/backlog/README.md`, a list line that links an item and holds anything
+  else (a status, a second link, a wrapped note, a nested line, or an indented
+  paragraph or fence below it), or an item with two list lines;
+- in `docs/backlog/README.md`, a list line below the first `##` that links no
+  item.
+
+The item's ticket number may follow the link in parentheses,
+`- [Title](kebab-name.md) (#123)` or `(ABC-123)`: a project key in capitals,
+digits allowed after its first letter, a hyphen and a number. A link's text may
+wrap, and emphasis and HTML comments do not count. A list line takes every
+indented line after it, blank lines between or not, up to the next unindented
+one.
+
+Headings, prose, external links and the lists above the first `##` that link no
+item are free, and so is a plan's line.
+
+Only inline links are read, `[text](target)` with an optional quoted title,
+outside code spans, fenced code and HTML comments. A file linked any other way,
+such as by a reference link or HTML, counts as not listed. An `#anchor` is not
+checked, only the file before it. A dead link in a form that is not read, such
+as `[a](<gone.md>)`, `[b][r]` or `[d](gone(1).md)`, is not reported. Links in
+indented code are read: put an example in a fence.
+
+A repository still on `docs/backlog.md` or `docs/plan/00-index.md` passes that
+part with a notice saying which it found, as does one with neither.
+
+### Inputs
+
+| Input               | Default | Meaning                                     |
+| ------------------- | ------- | ------------------------------------------- |
+| `working-directory` | `.`     | The repository's root, which holds `docs/`. |
+
+There are no outputs.
+
 ## Example: a library repo's release job
 
 ```yaml
@@ -1430,17 +1483,19 @@ an older channel in `rust-toolchain.toml`, and must report that one, then be
 overridden by an input; `miri` runs on a fixture with undefined behaviour
 (`tests/fixtures/miri/ub`) that must fail with Miri's own message, and on a
 clean one; `ci-verdict` runs on a real `needs` of a succeeded and a skipped job
-and on synthetic ones. `rust-checks` runs every check on a fixture that passes
-them (`tests/fixtures/rust-checks`) on Linux, macOS and Windows, with
-`all-features` and `nextest-args: --no-fail-fast`, where the docs and nextest's
-JUnit report must show the fixture's feature reached them, and on the same
-fixture with failures planted, where exactly the planted checks must be named,
-with the doc tests off, and with a setup that fails at a refused `features`
-input, at the tool install and at the toolchain, where it must report `setup`
-and the step, and run no check. The check actions run on fixtures that pass and
-fixtures that fail (`tests/fixtures/checks/`: a disallowed licence, a lockfile
-pinning a crate with a RustSec advisory, an unused dependency), and a version
-that is not exact must be refused. The test scripts run locally too
+and on synthetic ones. `docs-lists` is tested on scratch repositories
+(`tests/docs-lists.sh`) and run on a fixture whose lists match and one whose
+lists do not, both on Linux, macOS and Windows. `rust-checks` runs every check
+on a fixture that passes them (`tests/fixtures/rust-checks`) on Linux, macOS and
+Windows, with `all-features` and `nextest-args: --no-fail-fast`, where the docs
+and nextest's JUnit report must show the fixture's feature reached them, and on
+the same fixture with failures planted, where exactly the planted checks must be
+named, with the doc tests off, and with a setup that fails at a refused
+`features` input, at the tool install and at the toolchain, where it must report
+`setup` and the step, and run no check. The check actions run on fixtures that
+pass and fixtures that fail (`tests/fixtures/checks/`: a disallowed licence, a
+lockfile pinning a crate with a RustSec advisory, an unused dependency), and a
+version that is not exact must be refused. The test scripts run locally too
 (`tests/alpine-apk.sh` and `tests/aur-bin.sh` need docker and network;
 `tests/brew-tap-install.sh` needs Homebrew on Linux, and adds and removes a tap;
 `tests/check-fixtures.sh [deny|audit|machete]` needs those tools on `PATH`, and

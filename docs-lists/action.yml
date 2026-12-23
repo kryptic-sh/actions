@@ -1,0 +1,22 @@
+name: docs-lists
+description: >-
+  Check that docs/backlog/README.md and docs/plan/README.md match the files
+  beside them: every file listed, every relative link pointing to a file, and
+  the file names and backlog list lines in the organisation's form.
+author: kryptic-sh
+
+inputs:
+  working-directory:
+    description: The repository's root, the directory that holds docs/.
+    required: false
+    default: '.'
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        INPUT_WORKING_DIRECTORY: ${{ inputs.working-directory }}
+      run: |
+        bash "${{ github.action_path }}/../lib/run-in-directory.sh" \
+          bash "${{ github.action_path }}/check.sh"

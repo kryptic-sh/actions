@@ -256,7 +256,7 @@ For repositories that have them.
 actionlint -color .github/workflows/*.yml
 shellcheck alpine-apk/*.sh aur-bin/*.sh brew-tap/*.sh ci-verdict/*.sh \
   crates-publish/*.sh github-release/*.sh miri/*.sh rust-checks/*.sh \
-  rust-setup/*.sh scoop-bucket/*.sh lib/*.sh tests/*.sh \
+  rust-setup/*.sh scoop-bucket/*.sh docs-lists/*.sh lib/*.sh tests/*.sh \
   tests/fixtures/alpine-apk/*.sh tests/fixtures/alpine-apk/fixtool \
   tests/fixtures/alpine-apk/fixtool-extra
 ```
@@ -264,15 +264,15 @@ shellcheck alpine-apk/*.sh aur-bin/*.sh brew-tap/*.sh ci-verdict/*.sh \
 - CI then runs `tests/<name>.sh` for `crates-publish`, `github-release`,
   `alpine-apk`, `aur-bin`, `brew-tap`, `brew-tap-install`, `scoop-bucket`,
   `crate-metadata`, `check-actions`, `rust-actions`, `rust-checks`,
-  `miri-script` and `ci-verdict`; self-test jobs run the `*-verify.sh` and
-  `*-fixture(s).sh` ones. Two need docker (`alpine-apk`, `aur-bin`),
-  `brew-tap-install` Homebrew on Linux.
+  `miri-script`, `ci-verdict` and `docs-lists`; self-test jobs run the
+  `*-verify.sh` and `*-fixture(s).sh` ones. Two need docker (`alpine-apk`,
+  `aur-bin`), `brew-tap-install` Homebrew on Linux.
 - Self-test jobs run each `uses: ./<name>`, publishing ones in dry run, or with
   input that must be refused; only they run `action.yml`, which actionlint
   skips. A new test job goes in `ci-result`'s `needs`, a new script directory in
   the shellcheck line.
 - Linux only, except `rust-setup` (self-tested on Windows too; callers use it on
-  macOS) and `rust-checks` (Windows and macOS too).
+  macOS), and `rust-checks` and `docs-lists` (Windows and macOS too).
 - An action cannot call a sibling by relative `uses:`; scripts are reached
   through `github.action_path`, and `rust-checks` repeats `rust-setup`'s steps.
 - Tests keep alike: shared packaging inputs, those repeated steps, the Scoop and

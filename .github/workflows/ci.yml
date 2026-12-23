@@ -44,7 +44,7 @@ jobs:
         run:
           shellcheck alpine-apk/*.sh aur-bin/*.sh brew-tap/*.sh ci-verdict/*.sh
           crates-publish/*.sh github-release/*.sh miri/*.sh rust-checks/*.sh
-          rust-setup/*.sh scoop-bucket/*.sh lib/*.sh tests/*.sh
+          rust-setup/*.sh scoop-bucket/*.sh docs-lists/*.sh lib/*.sh tests/*.sh
           tests/fixtures/alpine-apk/*.sh tests/fixtures/alpine-apk/fixtool
           tests/fixtures/alpine-apk/fixtool-extra
 
@@ -208,6 +208,24 @@ jobs:
         with:
           persist-credentials: false
       - run: tests/ci-verdict.sh
+
+  # docs-lists on scratch repositories, with each runner's own bash and awk.
+  test-docs-lists-script:
+    name: test docs-lists script (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: tests/docs-lists.sh
 
   # The actions themselves, as a caller runs them, in dry-run mode. crates.io
   # is queried read-only.
@@ -2079,6 +2097,38 @@ jobs:
           test "$FAILED" = failure
           test "$CANCELLED" = failure
 
+  # docs-lists as a caller runs it: on lists that match their files, on lists
+  # that do not, and on this repository. The reasons are asserted by
+  # tests/docs-lists.sh.
+  selftest-docs-lists:
+    name: self-test docs-lists (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: good
+        uses: ./docs-lists
+        with:
+          working-directory: tests/fixtures/docs-lists/good
+      - id: bad
+        continue-on-error: true
+        uses: ./docs-lists
+        with:
+          working-directory: tests/fixtures/docs-lists/bad
+      - id: here
+        uses: ./docs-lists
+      - name: Check the bad lists were refused
+        shell: bash
+        env:
+          BAD: ${{ steps.bad.outcome }}
+        run: test "$BAD" = failure
+
   # Not `uses: ./ci-verdict`: this job is the gate that the ci-verdict
   # self-test reports to, and a verdict action that wrongly passed everything
   # would pass over its own failing self-test here too.
@@ -2100,6 +2150,7 @@ jobs:
       - test-rust-checks-script
       - test-miri-script
       - test-ci-verdict-script
+      - test-docs-lists-script
       - selftest-crates-publish
       - selftest-github-release
       - selftest-alpine-apk
@@ -2121,6 +2172,7 @@ jobs:
       - selftest-rust-checks
       - selftest-rust-checks-planted
       - selftest-ci-verdict
+      - selftest-docs-lists
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
