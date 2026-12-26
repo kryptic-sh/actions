@@ -1,0 +1,17 @@
+name: PR closed
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions: {}
+
+jobs:
+  cancel:
+    uses: ./.github/workflows/cancel-closed-pr.yml
+    with:
+      # Repeats the concurrency group of ci.yml for a pull request. No check
+      # catches a drift: the run is not cancelled, or another run is. Never
+      # use github.ref (the base branch after a merge) or github.workflow (this
+      # workflow's name) here.
+      group: ci-CI-${{ github.event.pull_request.number }}

@@ -9,6 +9,9 @@ on:
 permissions:
   contents: read
 
+# pr-closed.yml repeats this group for a pull request, with the workflow name
+# written out. No check catches a drift: the run is not cancelled, or another
+# run is.
 concurrency:
   group:
     ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref

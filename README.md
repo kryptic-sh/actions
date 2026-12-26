@@ -3,6 +3,8 @@
 Shared composite GitHub Actions for the `kryptic-sh` repositories. Each action
 is one directory at the repo root, so a caller writes
 `uses: kryptic-sh/actions/<name>@<sha> # vX.Y.Z`.
+[`cancel-closed-pr`](#cancel-closed-pr) is a reusable workflow rather than an
+action: it lives in `.github/workflows/`, and a job calls it.
 
 | Action                                               | What it does                                                                  |
 | ---------------------------------------------------- | ----------------------------------------------------------------------------- |
@@ -20,6 +22,7 @@ is one directory at the repo root, so a caller writes
 | [`miri`](#miri)                                      | Installs nightly with miri and runs `cargo miri test` over the repo.          |
 | [`ci-verdict`](#ci-verdict)                          | One pass/fail verdict over a workflow's `needs`, with a results table.        |
 | [`docs-lists`](#docs-lists)                          | Checks that the backlog and plan lists match the files beside them.           |
+| [`cancel-closed-pr`](#cancel-closed-pr)              | Reusable workflow: cancels the CI runs of a merged or closed pull request.    |
 
 ## Using an action
 
@@ -1420,6 +1423,80 @@ part with a notice saying which it found, as does one with neither.
 
 There are no outputs.
 
+## cancel-closed-pr
+
+Cancels the queued or running CI runs of a pull request once it is merged or
+closed: runners are scarce, and after a merge the run on `main` checks the same
+code. It is a reusable workflow, so a job calls it, with the file's full path:
+
+```yaml
+name: PR closed
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions: {}
+
+jobs:
+  cancel:
+    uses: kryptic-sh/actions/.github/workflows/cancel-closed-pr.yml@v0.10.0
+    with:
+      group: ci-CI-${{ github.event.pull_request.number }}
+```
+
+Concurrency groups are shared by all workflows of a repository, so the called
+workflow enters `group` with `cancel-in-progress: true`, which cancels the run
+holding it. Its only job is skipped, so it needs no runner. Called from anything
+but `pull_request` `closed`, the job runs and fails, after the group has been
+cancelled.
+
+- **`group` must be exactly the group the pull request's run got.** The example
+  matches this block, in a workflow named `CI`:
+
+  ```yaml
+  concurrency:
+    group:
+      ci-${{ github.workflow }}-${{ github.event.pull_request.number ||
+      github.ref }}
+    cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  ```
+
+- **Never use `github.ref` or `github.workflow` in `group`.** In the caller,
+  `github.workflow` is the caller's own name, and on a merged pull request
+  `github.ref` is the base branch (`refs/heads/main`), so the group can be the
+  one `main`'s push run holds, which is then cancelled. Write the workflow's
+  name out, and `refs/pull/${{ github.event.pull_request.number }}/merge` where
+  the pull request workflow's group uses the ref: one with
+  `pages-${{ github.ref }}` needs
+  `pages-refs/pull/${{ github.event.pull_request.number }}/merge`. No check
+  compares the two: a wrong group cancels nothing, or another run.
+- GitHub starts no `pull_request` run for a pull request with a merge conflict,
+  and a fork's may wait for approval, so closing such a pull request may cancel
+  nothing.
+- **A workflow without a `concurrency` group** must get one first.
+- **The caller has no `concurrency` block with that group:** it would cancel
+  itself.
+- **For several workflows,** give the job a matrix, one group each:
+
+  ```yaml
+  cancel:
+    strategy:
+      matrix:
+        workflow: [CI, Nix]
+    uses: kryptic-sh/actions/.github/workflows/cancel-closed-pr.yml@v0.10.0
+    with:
+      group: ci-${{ matrix.workflow }}-${{ github.event.pull_request.number }}
+  ```
+
+### Inputs
+
+| Input   | Default | Meaning                                                    |
+| ------- | ------- | ---------------------------------------------------------- |
+| `group` | none    | Required: the concurrency group of the pull request's run. |
+
+There are no outputs, and it needs no permissions or secrets.
+
 ## Example: a library repo's release job
 
 ```yaml
@@ -1526,6 +1603,10 @@ tests/miri-script.sh
 tests/warnings-fixture.sh deny   # needs cargo 1.97 or later
 tests/miri-fixtures.sh
 ```
+
+No CI job tests [`cancel-closed-pr`](#cancel-closed-pr), which takes a closed
+pull request: actionlint lints it, and `.github/workflows/pr-closed.yml` runs it
+for real whenever a pull request here is closed, so check a change there.
 
 Plans are in [`docs/plan/`](docs/plan/README.md), open work and decisions in
 [`docs/backlog/`](docs/backlog/README.md), and declined ideas in

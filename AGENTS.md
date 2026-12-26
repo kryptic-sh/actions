@@ -316,6 +316,9 @@ For repositories that have them.
 
 - One action per root directory (`action.yml` and its scripts), shared shell in
   `lib/`, tests in `tests/`. The crates in `tests/fixtures/` are test data.
+- Reusable workflows for callers live in `.github/workflows/`. No CI job tests
+  `cancel-closed-pr.yml` (it needs a closed PR): `pr-closed.yml` runs it for
+  real whenever a pull request here is closed, so check a change there.
 - CI (`.github/workflows/ci.yml`) lints with actionlint v1.7.12 and shellcheck:
 
 ```sh

@@ -10,6 +10,10 @@ and this project adheres to
 
 ### Added
 
+- `.github/workflows/cancel-closed-pr.yml`, a reusable workflow that cancels the
+  queued or running CI runs of a merged or closed pull request, without using a
+  runner. A job calls it on `pull_request` `closed` with the input `group`, the
+  concurrency group of the runs to cancel.
 - `docs-lists`: fails, naming file and line, when `docs/backlog/README.md` or
   `docs/plan/README.md` does not match the files beside it: an unlisted file, a
   relative link to nothing, a file name in the wrong form, a backlog item listed

@@ -1,0 +1,38 @@
+# Cancels the CI runs a pull request leaves behind when it is merged or closed.
+# Runners are scarce, and after a merge the run on main checks the same code.
+#
+# Concurrency groups are shared by all workflows of a repository, so entering
+# the group of the pull request's run with `cancel-in-progress` cancels that
+# run, queued or running. The only job is skipped, so no runner is needed.
+name: Cancel closed PR runs
+
+on:
+  workflow_call:
+    inputs:
+      group:
+        description:
+          The concurrency group of the pull request's runs, exactly as their
+          workflow computed it. Never built from github.ref (the base branch
+          after a merge) or github.workflow (the caller's name).
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: ${{ inputs.group }}
+  cancel-in-progress: true
+
+jobs:
+  # Skipped on `pull_request` `closed`. It runs only for a call from any other
+  # event, which has already cancelled the group, so it fails loudly.
+  refuse:
+    name: refuse other events
+    if: github.event_name != 'pull_request' || github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Refuse the event
+        run: |
+          echo '::error::call cancel-closed-pr only from pull_request closed'
+          exit 1
