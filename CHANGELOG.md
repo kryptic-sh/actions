@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-26
+
 ### Added
 
 - `rust-checks`: a `fmt-alias` input. With `fmt: 'true'`, the fmt check runs
@@ -560,7 +562,8 @@ and this project adheres to
   not expanded), `token` (default `github.token`, needs contents write),
   `overwrite`, `dry-run` (print the body and file list, create nothing).
 
-[Unreleased]: https://github.com/kryptic-sh/actions/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/kryptic-sh/actions/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/kryptic-sh/actions/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/kryptic-sh/actions/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/kryptic-sh/actions/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/kryptic-sh/actions/compare/v0.8.0...v0.8.1
