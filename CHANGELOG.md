@@ -8,6 +8,12 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Breaking
+
+- `docs-lists`: a plan file is `docs/plan/<kebab-name>.md`, like a backlog item.
+  A name that starts with a number, `NN-kebab-name.md` included, is now refused:
+  rename the plan and every link to it when moving to this version.
+
 ## [0.10.0] - 2026-12-26
 
 ### Added

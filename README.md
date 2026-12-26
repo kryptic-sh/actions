@@ -1387,8 +1387,7 @@ Every problem is reported with its file and line, and then the step fails:
   `README.md` does not link, or a directory with no `README.md`;
 - a link in either `README.md` to a file that does not exist. The spelling
   counts, case included, on every runner;
-- a backlog file whose name is not kebab-case or starts with a number, or a plan
-  file not named `NN-kebab-name.md`;
+- a backlog or plan file whose name is not kebab-case or starts with a number;
 - in `docs/backlog/README.md`, a list line that links an item and holds anything
   else (a status, a second link, a wrapped note, a nested line, or an indented
   paragraph or fence below it), or an item with two list lines;

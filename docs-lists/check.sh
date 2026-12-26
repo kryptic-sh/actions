@@ -106,12 +106,17 @@ exists() {
 
 external='^([A-Za-z][A-Za-z0-9+.-]+:|//)'
 
-# check <directory> <name pattern> <what a name must be> <strict>: the
-# directory's README.md against its .md files. With <strict> set, a list line
-# that links one of them holds that link, with at most a ticket number after it,
-# no file has two, and below the first `##` every list line links one.
+# A file in either directory: a kebab-case name that does not start with a
+# number.
+kebab='^[a-z0-9]+(-[a-z0-9]+)*\.md$'
+numbered='^[0-9]+[-.]'
+
+# check <directory> <example name> <strict>: the directory's README.md against
+# its .md files. With <strict> set, a list line that links one of them holds
+# that link, with at most a ticket number after it, no file has two, and below
+# the first `##` every list line links one.
 check() {
-  local dir=$1 pattern=$2 form=$3 strict=$4
+  local dir=$1 example=$2 strict=$3
   local readme=$1/README.md records files line item whole value path file name
   # Newline-delimited: the targets linked, and `target<TAB>line` of the list
   # lines. Space-delimited: the list lines already reported, and those with a
@@ -176,8 +181,9 @@ check() {
     if [ -z "$file" ] || [ "$file" = "$readme" ]; then continue; fi
     count=$((count + 1))
     name=${file##*/}
-    if ! [[ $name =~ $pattern ]] || { [ -n "$strict" ] && [[ $name =~ ^[0-9]+[-.] ]]; }; then
-      problem "$file" 1 "the file name must be $form"
+    if ! [[ $name =~ $kebab ]] || [[ $name =~ $numbered ]]; then
+      problem "$file" 1 \
+        "the file name must be kebab-case without a leading number, such as '$example'"
     fi
     case $linked in
       *$'\n'"$file"$'\n'*) ;;
@@ -194,8 +200,7 @@ if exists docs/backlog && [ -d docs/backlog ]; then
   if exists docs/backlog.md; then
     notice "docs/backlog.md is still there; only docs/backlog/ is checked"
   fi
-  check docs/backlog '^[a-z0-9]+(-[a-z0-9]+)*\.md$' \
-    "kebab-case without a leading number, such as 'some-item.md'" 1
+  check docs/backlog some-item.md 1
 elif exists docs/backlog.md; then
   notice "found docs/backlog.md, the old layout: no backlog list to check"
 else
@@ -206,8 +211,7 @@ if exists docs/plan && [ -d docs/plan ]; then
   if ! exists docs/plan/README.md && exists docs/plan/00-index.md; then
     notice "found docs/plan/00-index.md, the old layout: no plan list to check"
   else
-    check docs/plan '^[0-9][0-9]-[a-z0-9]+(-[a-z0-9]+)*\.md$' \
-      "NN-kebab-name.md, such as '01-some-plan.md'" ''
+    check docs/plan some-plan.md ''
   fi
 else
   notice "found no docs/plan/: no plan list to check"

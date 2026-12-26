@@ -118,8 +118,8 @@ good() {
   item a-long-title
   item 3d-view
   item bracket
-  plan 01-first
-  plan 02-second
+  plan first
+  plan second
   file docs/topic.md "# Topic"
   file "docs/50% off.md" "# Percent"
   file ../outside.md "# Above the repository"
@@ -176,10 +176,10 @@ good() {
   plans \
     "# Plans" \
     "" \
-    "- [First](01-first.md): in progress, after [the second](02-second.md)," \
+    "- [First](first.md): in progress, after [the second](second.md)," \
     "  and a second line." \
-    "- [Second](02-second.md): waiting on [the first](01-first.md)." \
-    "- 00 Zeroth: done"
+    "- [Second](second.md): waiting on [the first](first.md)." \
+    "- Zeroth: done"
 }
 
 good
@@ -217,11 +217,11 @@ fresh
 item one
 item two
 backlog "- [One](one.md)"
-plan 01-first
+plan first
 plans "# Plans"
 refused "an unlisted item and plan" \
   "docs/backlog/two.md:1: is not linked from docs/backlog/README.md" \
-  "docs/plan/01-first.md:1: is not linked from docs/plan/README.md"
+  "docs/plan/first.md:1: is not linked from docs/plan/README.md"
 
 fresh
 for name in comment span fenced reference angle html; do item "$name"; done
@@ -246,7 +246,7 @@ refused "links that are not read" \
 
 fresh
 item one
-plan 01-first
+plan first
 refused "a directory without a list" \
   "docs/backlog/README.md:1: is missing, so nothing in docs/backlog/ is listed" \
   "docs/plan/README.md:1: is missing, so nothing in docs/plan/ is listed"
@@ -263,10 +263,11 @@ refused "a directory as the list" \
   "docs/backlog/README.md:1: is missing, so nothing in docs/backlog/ is listed"
 
 fresh
-plan 01-first
-file docs/plan/00-index.md "- [First](01-first.md)"
-plans "- [First](01-first.md)"
+plan first
+file docs/plan/00-index.md "- [First](first.md)"
+plans "- [First](first.md)"
 refused "the old index beside a new list" \
+  "docs/plan/00-index.md:1: the file name must be kebab-case without a leading number, such as 'some-plan.md'" \
   "docs/plan/00-index.md:1: is not linked from docs/plan/README.md"
 
 # Windows copies here instead of linking, which passes all the same.
@@ -291,7 +292,7 @@ backlog \
   "text](wrapped.md) and [case](One.md) and [root](/one.md)." \
   "\`\`\` inline \`\`\` then [after](after.md)" \
   "[encoded](100%.md%20)"
-plans "[Gone](01-gone.md \"title\")"
+plans "[Gone](gone.md \"title\")"
 refused "links to files that do not exist" \
   "docs/backlog/README.md:3: link to 'gone.md', which does not exist" \
   "docs/backlog/README.md:5: link to '../gone.md#part', which does not exist" \
@@ -301,7 +302,7 @@ refused "links to files that do not exist" \
   "docs/backlog/README.md:7: link to '/one.md', which does not exist" \
   "docs/backlog/README.md:8: link to 'after.md', which does not exist" \
   "docs/backlog/README.md:9: link to '100%25.md%2520', which does not exist" \
-  "docs/plan/README.md:1: link to '01-gone.md', which does not exist"
+  "docs/plan/README.md:1: link to 'gone.md', which does not exist"
 
 fresh
 item one
@@ -320,7 +321,7 @@ refused "an item listed twice" \
 fresh
 for name in Upper under_score 12-numbered 7 -dash trailing- double--dash; do item "$name"; done
 file docs/backlog/shout.MD "# shout"
-for name in first 1-first 001-first 01-Upper 01_first 01-; do plan "$name"; done
+for name in 01-first 1-first 12-numbered 7 Upper under_score; do plan "$name"; done
 backlog \
   "- [a](Upper.md)" \
   "- [b](under_score.md)" \
@@ -330,17 +331,17 @@ backlog \
   "- [f](trailing-.md)" \
   "- [g](double--dash.md)" \
   "- [h](shout.MD)"
-plans "[a](first.md) [b](1-first.md) [c](001-first.md) [d](01-Upper.md) [e](01_first.md) [f](01-.md)"
+plans "[a](01-first.md) [b](1-first.md) [c](12-numbered.md) [d](7.md) [e](Upper.md) [f](under_score.md)"
 kebab="the file name must be kebab-case without a leading number, such as 'some-item.md'"
-numbered="the file name must be NN-kebab-name.md, such as '01-some-plan.md'"
+form="the file name must be kebab-case without a leading number, such as 'some-plan.md'"
 refused "file names in the wrong form" \
   "docs/backlog/Upper.md:1: $kebab" "docs/backlog/under_score.md:1: $kebab" \
   "docs/backlog/12-numbered.md:1: $kebab" "docs/backlog/7.md:1: $kebab" \
   "docs/backlog/-dash.md:1: $kebab" "docs/backlog/trailing-.md:1: $kebab" \
   "docs/backlog/double--dash.md:1: $kebab" "docs/backlog/shout.MD:1: $kebab" \
-  "docs/plan/first.md:1: $numbered" "docs/plan/1-first.md:1: $numbered" \
-  "docs/plan/001-first.md:1: $numbered" "docs/plan/01-Upper.md:1: $numbered" \
-  "docs/plan/01_first.md:1: $numbered" "docs/plan/01-.md:1: $numbered"
+  "docs/plan/01-first.md:1: $form" "docs/plan/1-first.md:1: $form" \
+  "docs/plan/12-numbered.md:1: $form" "docs/plan/7.md:1: $form" \
+  "docs/plan/Upper.md:1: $form" "docs/plan/under_score.md:1: $form"
 
 # List lines that link an item and hold more.
 # holds_more <label> <list line...>: the problem is at line 3.
@@ -439,9 +440,9 @@ refused "list lines without an item" \
 
 fresh
 item one
-plan 01-first
+plan first
 backlog "# Backlog" "- an intro line" "### Not a second-level heading" "- another" "- [One](one.md)"
-plans "# Plans" "## Done" "- 00 Zeroth: done" "- [First](01-first.md): open"
+plans "# Plans" "## Done" "- Zeroth: done" "- [First](first.md): open"
 passes "lists above the first ## and plan lines are free"
 
 # What the scanner skips is not checked, and indented code is not skipped.

@@ -1,3 +1,3 @@
 # Plans
 
-- [The first plan](01-first-plan.md): open.
+- [The first plan](first-plan.md): open.
