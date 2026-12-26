@@ -2,10 +2,10 @@
 
 2026-12-13
 
-Every repository in plan 06's waves runs the shared actions on its default
-branch. The plan, now retired, called a repository done when a release of it had
-gone out through them and `release-verify`
-([plan 04](../plan/04-release-verify.md), not built) had passed.
+Every repository in the `migration` plan's waves runs the shared actions on its
+default branch. The plan, now retired, called a repository done when a release
+of it had gone out through them and `release-verify`
+([its plan](../plan/release-verify.md), not built) had passed.
 
 Checked 2026-12-24 from each repository's tags:
 

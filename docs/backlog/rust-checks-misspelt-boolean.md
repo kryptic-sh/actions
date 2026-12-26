@@ -11,4 +11,5 @@ one. `run.sh --validate` refuses bad values for `all-features` and
 The fix: validate all of them in the `pins` step. `fmt`, `doc`, `audit`, `deny`
 and `machete` take `true`, `false` or empty (callers pass expressions that can
 be empty). `doc-tests` defaults to `true`, so an empty value skips it today and
-must be refused. It lands before slice 1 of [plan 07](../plan/07-refactor.md).
+must be refused. It lands before slice 1 of the
+[refactor plan](../plan/refactor.md).

@@ -6,7 +6,7 @@ deletes its file and its line.
 
 ## Waiting on the owner
 
-- [Plan 07: whether to start it, and its four decisions](refactor-plan-decisions.md)
+- [Refactor plan: whether to start it, and its four decisions](refactor-plan-decisions.md)
 
 ## Next
 

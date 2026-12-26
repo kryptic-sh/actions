@@ -1,4 +1,4 @@
-# 07 — refactor: file sizes, seams, names and shell idiom
+# Refactor: file sizes, seams, names and shell idiom
 
 ## Status
 
@@ -358,7 +358,7 @@ slice can prove a real push or publish; only a caller's release does.
 
 No branch but `main` and no pull request is open (2026-12-23).
 
-- [04 — `release-verify`](04-release-verify.md): do slices 1 to 4 first, so its
+- [`release-verify`](release-verify.md): do slices 1 to 4 first, so its
   self-test starts as `test-release-verify.yml`. After slice 16 it uses
   `lib/report.sh`.
 - Slices 25 and 26 change callers. Land them early, before more repositories

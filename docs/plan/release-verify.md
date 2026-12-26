@@ -1,4 +1,4 @@
-# 04 — `release-verify`
+# `release-verify`
 
 Runs last in a tag's pipeline and fails if anything the release claims did not
 land: the GitHub release's expected assets, each crate's version on crates.io,
