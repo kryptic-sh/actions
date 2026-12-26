@@ -8,11 +8,21 @@ and this project adheres to
 
 ## [Unreleased]
 
-### Breaking
+### Added
 
-- `docs-lists`: a plan file is `docs/plan/<kebab-name>.md`, like a backlog item.
-  A name that starts with a number, `NN-kebab-name.md` included, is now refused:
-  rename the plan and every link to it when moving to this version.
+- `rust-checks`: a `fmt-alias` input. With `fmt: 'true'`, the fmt check runs
+  `cargo <alias> --check`, an alias from the repo's `.cargo/config.toml`, so a
+  repo can check formatting with its own rustfmt options, such as
+  `imports_layout=Vertical`. A name that is not a plain alias name, or is
+  cargo's own `fmt` in any letter case, is refused, and an alias cargo does not
+  know fails the check. Empty, the default, keeps `cargo fmt --all -- --check`.
+
+### Changed
+
+- **Breaking:** `docs-lists`: a plan file is `docs/plan/<kebab-name>.md`, like a
+  backlog item. A name that starts with a number, `NN-kebab-name.md` included,
+  is now refused: rename the plan and every link to it when moving to this
+  version.
 
 ## [0.10.0] - 2026-12-26
 

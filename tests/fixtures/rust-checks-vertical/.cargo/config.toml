@@ -1,0 +1,3 @@
+# The `fmt-alias` the self-tests of `rust-checks` run.
+[alias]
+fmtv = "fmt --all -- --config imports_layout=Vertical"

@@ -2,11 +2,11 @@
 # Checks rust-checks' scripts and action.yml with no toolchain and no network:
 # the tool list tools.sh hands install-action (and the versions it takes from
 # the check actions), the clippy runs clippy.sh makes and the commands run.sh
-# runs, with the feature inputs and nextest-args it takes or refuses, against a
-# `cargo` stand-in, the verdict verdict.sh reaches from step outcomes, that the
-# action gates every check on its setup and reads it in that verdict, passes
-# those inputs to run.sh, and that its setup steps are rust-setup's, line for
-# line but for the lines allowed to differ. The checks themselves run on a
+# runs, with the fmt-alias, feature inputs and nextest-args it takes or refuses,
+# against a `cargo` stand-in, the verdict verdict.sh reaches from step outcomes,
+# that the action gates every check on its setup and reads it in that verdict,
+# passes those inputs to run.sh, and that its setup steps are rust-setup's, line
+# for line but for the lines allowed to differ. The checks themselves run on a
 # fixture in the CI self-tests.
 set -euo pipefail
 
@@ -249,6 +249,53 @@ each_check "nextest-args" '--all-features' '--no-fail-fast --retries 2 -- -p x' 
   INPUT_ALL_FEATURES=true INPUT_NEXTEST_ARGS=$'--no-fail-fast\n--retries  2 -- -p x'
 echo "ok: nextest-args reach nextest alone"
 
+# The fmt check is cargo fmt, or the alias fmt-alias names; neither takes the
+# feature arguments.
+run_check fmt INPUT_ALL_FEATURES=true || fail "fmt failed"
+[ "$(args)" = 'args: fmt --all -- --check' ] || fail "fmt: wrong call $(args)"
+for name in fmtv F fmt_v-2; do
+  run_check fmt INPUT_ALL_FEATURES=true INPUT_FMT_ALIAS="$name" || fail "fmt-alias '$name' was refused"
+  [ "$(args)" = "args: $name --check" ] || fail "fmt-alias '$name': wrong call $(args)"
+  run_check --validate INPUT_FMT=true INPUT_FMT_ALIAS="$name" || fail "--validate refused fmt-alias '$name'"
+done
+if run_check fmt INPUT_FMT_ALIAS=fmtv FAIL_ON=fmtv; then
+  fail "a failing fmt-alias run passed"
+fi
+echo "ok: fmt runs cargo fmt, or the fmt-alias, with no feature argument"
+
+# shellcheck disable=SC2016 # a command substitution to refuse, not to run
+for bad in '-V' '--config' '2fmt' '_fmt' 'fmtv --check' ' fmtv' 'a;b' '$(id)' 'a=b' 'a.b' 'caf'$'\xc3\xa9' $'fmtv\nx'; do
+  for check in fmt --validate; do
+    if run_check "$check" INPUT_FMT=true INPUT_FMT_ALIAS="$bad"; then
+      fail "fmt-alias '$bad' was accepted by $check"
+    fi
+    grep -qF "::error::fmt-alias must be a cargo alias name (a letter, then letters, digits, '_' or '-'), not '" "$out" \
+      || fail "fmt-alias '$bad': $check: wrong message"
+    [ -z "$(args)" ] || fail "fmt-alias '$bad': $check: cargo ran before the refusal"
+  done
+done
+echo "ok: a fmt-alias that is not a plain name is refused"
+
+# cargo's own fmt, in any case, would pass without the repo's options.
+for bad in fmt Fmt FMT; do
+  for check in fmt --validate; do
+    if run_check "$check" INPUT_FMT=true INPUT_FMT_ALIAS="$bad"; then
+      fail "fmt-alias '$bad' was accepted by $check"
+    fi
+    grep -qxF "::error::fmt-alias must name the repo's own alias, not cargo's 'fmt'; leave it empty for plain cargo fmt" \
+      "$out" || fail "fmt-alias '$bad': $check: wrong message"
+    [ -z "$(args)" ] || fail "fmt-alias '$bad': $check: cargo ran before the refusal"
+  done
+done
+echo "ok: cargo's own fmt is refused as the fmt-alias"
+
+# While fmt is off the alias is not read, as a tool's version is not.
+for off in false ''; do
+  run_check --validate INPUT_FMT="$off" INPUT_FMT_ALIAS='a;b' || fail "fmt-alias was checked with fmt '$off'"
+  [ -z "$(args)" ] || fail "--validate ran cargo"
+done
+echo "ok: fmt-alias is ignored while fmt is off"
+
 run_check --validate INPUT_FEATURES=a INPUT_ALL_FEATURES=false INPUT_NEXTEST_ARGS=--no-fail-fast \
   || fail "--validate refused valid inputs"
 [ -z "$(args)" ] || fail "--validate ran cargo"
@@ -441,6 +488,25 @@ for id in pins doc build nextest doc-tests; do
     || { echo "FAIL: step $id does not run run.sh$want"; exit 1; }
 done
 echo "ok: the feature inputs and nextest-args reach run.sh in setup and in the checks"
+
+# fmt-alias reaches setup's `pins` step, with fmt, and the fmt check, which is
+# run.sh; only ever through the environment.
+# The lines are workflow expressions, not shell ones.
+# shellcheck disable=SC2016
+alias_env='        INPUT_FMT_ALIAS: ${{ inputs.fmt-alias }}'
+for id in pins fmt; do
+  grep -qxF -- "$alias_env" <<<"$(step_of "$id")" || { echo "FAIL: step $id does not have: $alias_env"; exit 1; }
+done
+# shellcheck disable=SC2016
+grep -qxF -- '        INPUT_FMT: ${{ inputs.fmt }}' <<<"$(step_of pins)" \
+  || { echo "FAIL: step pins is not told whether fmt is on"; exit 1; }
+# shellcheck disable=SC2016
+grep -qxF -- '      run: bash "${{ github.action_path }}/run.sh" fmt' <<<"$(step_of fmt)" \
+  || { echo "FAIL: step fmt does not run run.sh fmt"; exit 1; }
+if grep -F 'inputs.fmt-alias' "$yml" | grep -vxF -- "$alias_env" >"$out"; then
+  fail "fmt-alias is used outside an env line"
+fi
+echo "ok: fmt-alias reaches run.sh in setup and in the fmt check, through env"
 
 # Every `run:` names its shell, which a composite step must.
 runs=$(grep -cE '^      run: ' "$yml")

@@ -1060,7 +1060,7 @@ a step of its own, in this order:
 
 | Check                 | Command                                                                                                                                                                              | Runs                              |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------- |
-| `fmt`                 | `cargo fmt --all -- --check`                                                                                                                                                         | with `fmt: 'true'`                |
+| `fmt`                 | `cargo fmt --all -- --check`, or `cargo <fmt-alias> --check` with `fmt-alias` (below)                                                                                                | with `fmt: 'true'`                |
 | `doc`                 | `cargo doc --workspace --no-deps --locked --keep-going <features>`, `doc-rustdocflags` in `RUSTDOCFLAGS`                                                                             | with `doc: 'true'`                |
 | `audit`               | `cargo audit`                                                                                                                                                                        | with `audit: 'true'`              |
 | `deny`                | `cargo deny --all-features check`                                                                                                                                                    | with `deny: 'true'`               |
@@ -1079,8 +1079,8 @@ a step of its own, in this order:
 - **A failed setup is `setup`.** Setup is the steps `resolve` (which toolchain),
   `sync` (bring a toolchain file's channel up to date), `install` (the
   toolchain, and the cache restore), `pins` (check the tool versions and the
-  feature and nextest inputs) and `tools` (install them). If one fails, no check
-  runs, the last step fails naming that step
+  fmt-alias, feature and nextest inputs) and `tools` (install them). If one
+  fails, no check runs, the last step fails naming that step
   (`::error::rust-checks: setup failed at its 'install' step, so no check ran`),
   `failed-checks` is `setup`, `setup-step` names the step and `setup-ok` is
   `false`. A cache that cannot be restored is not a setup failure: `rust-cache`
@@ -1112,6 +1112,16 @@ a step of its own, in this order:
   manifest's checksums, as those actions do. Each check reads the repo's own
   configuration (`deny.toml`, `.cargo/audit.toml`,
   `[package.metadata.cargo-machete]`).
+- **Formatting through an alias.** `fmt-alias` names a cargo alias the repo
+  defines in `.cargo/config.toml`, and the fmt check then runs
+  `cargo <alias> --check` in `working-directory`, so the repo and CI share one
+  set of rustfmt options. For one import per line, the repo has
+  `fmtv = "fmt --all -- --config imports_layout=Vertical"` under `[alias]`, and
+  the caller passes `fmt: 'true'` and `fmt-alias: fmtv`. The name is a letter,
+  then ASCII letters, digits, `_` or `-`; anything else, and `fmt` in any letter
+  case (cargo's own command, which would not apply the repo's options), fails
+  setup at its `pins` step. A name cargo does not know fails the check.
+  `fmt-alias` is ignored while `fmt` is off.
 - **Docs.** The doc check passes `--keep-going` (cargo 1.74 or later), so one
   run reports the broken links of every crate, and adds `doc-rustdocflags`
   (default `-D warnings`) to the job's `RUSTDOCFLAGS`, for that check only: a
@@ -1180,6 +1190,7 @@ a step of its own, in this order:
 | `toolchain`           | `''`                          | Toolchain to install; empty follows the toolchain file, then `stable`.    |
 | `working-directory`   | `.`                           | The workspace root: where every check runs, and the workspace to cache.   |
 | `fmt`                 | `false`                       | Check formatting (installs `rustfmt`).                                    |
+| `fmt-alias`           | `''`                          | A cargo alias the fmt check runs, as `cargo <alias> --check`.             |
 | `doc`                 | `false`                       | Build the docs with `--keep-going`.                                       |
 | `doc-rustdocflags`    | `-D warnings`                 | Added to the job's `RUSTDOCFLAGS` for the doc check; empty adds none.     |
 | `audit`               | `false`                       | Run cargo-audit.                                                          |
@@ -1573,18 +1584,21 @@ repositories run a second time with `original-awk`, a newer release of macOS's
 awk. `rust-checks` runs every check on a fixture that passes them
 (`tests/fixtures/rust-checks`) on Linux, macOS and Windows, with `all-features`
 and `nextest-args: --no-fail-fast`, where the docs and nextest's JUnit report
-must show the fixture's feature reached them, and on the same fixture with
-failures planted, where exactly the planted checks must be named, with the doc
-tests off, and with a setup that fails at a refused `features` input, at the
-tool install and at the toolchain, where it must report `setup` and the step,
-and run no check. The check actions run on fixtures that pass and fixtures that
-fail (`tests/fixtures/checks/`: a disallowed licence, a lockfile pinning a crate
-with a RustSec advisory, an unused dependency), and a version that is not exact
-must be refused. The test scripts run locally too (`tests/alpine-apk.sh` and
-`tests/aur-bin.sh` need docker and network; `tests/brew-tap-install.sh` needs
-Homebrew on Linux, and adds and removes a tap;
-`tests/check-fixtures.sh [deny|audit|machete]` needs those tools on `PATH`, and
-network for the advisory database; `tests/miri-fixtures.sh` needs
+must show the fixture's feature reached them, on a fixture formatted one import
+per line (`tests/fixtures/rust-checks-vertical`) with `fmt-alias`, which must
+fail without it, with an alias that is missing or refused, and once its imports
+are on one line, and on the first fixture with failures planted, where exactly
+the planted checks must be named, with the doc tests off, and with a setup that
+fails at a refused `features` input, at the tool install and at the toolchain,
+where it must report `setup` and the step, and run no check. The check actions
+run on fixtures that pass and fixtures that fail (`tests/fixtures/checks/`: a
+disallowed licence, a lockfile pinning a crate with a RustSec advisory, an
+unused dependency), and a version that is not exact must be refused. The test
+scripts run locally too (`tests/alpine-apk.sh` and `tests/aur-bin.sh` need
+docker and network; `tests/brew-tap-install.sh` needs Homebrew on Linux, and
+adds and removes a tap; `tests/check-fixtures.sh [deny|audit|machete]` needs
+those tools on `PATH`, and network for the advisory database;
+`tests/miri-fixtures.sh` needs
 `rustup toolchain install nightly --component miri`):
 
 ```sh

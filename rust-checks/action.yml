@@ -21,9 +21,20 @@ inputs:
     required: false
     default: '.'
   fmt:
-    description: Run `cargo fmt --all -- --check` (installs rustfmt).
+    description: >-
+      Run `cargo fmt --all -- --check` (installs rustfmt), or `cargo <alias>
+      --check` when `fmt-alias` names an alias.
     required: false
     default: 'false'
+  fmt-alias:
+    description: >-
+      A cargo alias from the repo's cargo config that the fmt check runs, as
+      `cargo <alias> --check`, such as one passing rustfmt its own `--config`.
+      A letter, then ASCII letters, digits, `_` or `-`; anything else is
+      refused, and so is `fmt` in any letter case, cargo's own command. Empty
+      runs `cargo fmt --all -- --check`. Ignored while `fmt` is off.
+    required: false
+    default: ''
   doc:
     description: >-
       Run `cargo doc --workspace --no-deps --locked --keep-going` with the
@@ -217,6 +228,8 @@ runs:
       shell: bash
       env:
         INPUT_NEXTEST_VERSION: ${{ inputs.nextest-version }}
+        INPUT_FMT: ${{ inputs.fmt }}
+        INPUT_FMT_ALIAS: ${{ inputs.fmt-alias }}
         INPUT_AUDIT: ${{ inputs.audit }}
         INPUT_AUDIT_VERSION: ${{ inputs.audit-version }}
         INPUT_DENY: ${{ inputs.deny }}
@@ -248,7 +261,9 @@ runs:
       continue-on-error: true
       shell: bash
       working-directory: ${{ inputs.working-directory }}
-      run: cargo fmt --all -- --check
+      env:
+        INPUT_FMT_ALIAS: ${{ inputs.fmt-alias }}
+      run: bash "${{ github.action_path }}/run.sh" fmt
     - id: doc
       if: ${{ !cancelled() && steps.tools.outcome == 'success' && inputs.doc == 'true' }}
       continue-on-error: true
