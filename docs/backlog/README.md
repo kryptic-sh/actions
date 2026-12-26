@@ -10,7 +10,6 @@ deletes its file and its line.
 
 ## Next
 
-- [Main branches whose last CI run is still owed](owed-ci-runs.md)
 - [A release left half-uploaded cannot be finished by re-running it](half-uploaded-release.md)
 - [A misspelt `rust-checks` boolean turns a check off](rust-checks-misspelt-boolean.md)
 - [The generated `brew-tap` formula tests a binary it may not install](brew-tap-formula-test-binary.md)
