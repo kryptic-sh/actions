@@ -8,6 +8,12 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Changed
+
+- `ci-verdict`: the documented job condition is `if: ${{ !cancelled() }}` in
+  place of `always()`, which kept a cancelled run waiting for a runner while it
+  held back the newer one. Change it in your workflow; the action is the same.
+
 ## [0.11.0] - 2026-12-26
 
 ### Added

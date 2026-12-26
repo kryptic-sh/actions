@@ -1332,7 +1332,7 @@ of.
 ci-result:
   name: CI result
   needs: [fmt, clippy, test]
-  if: always()
+  if: ${{ !cancelled() }}
   runs-on: ubuntu-latest
   timeout-minutes: 5
   steps:
@@ -1341,9 +1341,14 @@ ci-result:
         needs: ${{ toJSON(needs) }}
 ```
 
-- **`if: always()` on the job is required.** Without it, a failed `needs` job
-  skips this one, and a skipped required check reads as green. The caller sets
-  it, as with every job-level setting; no checkout is needed.
+- **`if: ${{ !cancelled() }}` on the job is required.** Without an `if`, a
+  failed `needs` job skips this one, and a skipped required check reads as
+  green. `always()` also runs it after the run was cancelled: the cancelled run
+  then waits for a runner and holds its concurrency group, so a newer run cannot
+  start. The caller sets the `if`, as with every job-level setting; no checkout
+  is needed.
+- **In a cancelled run the job ends as `cancelled`**, which a required check
+  does not read as a pass.
 - **`needs` carries every needed job's outputs**, because `toJSON(needs)` is the
   whole context as one JSON object, and it reaches the script in one environment
   variable. Linux limits a single variable to 128 KiB, past which the step
