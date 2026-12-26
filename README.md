@@ -1471,11 +1471,19 @@ cancelled.
 
   ```yaml
   concurrency:
-    group:
-      ci-${{ github.workflow }}-${{ github.event.pull_request.number ||
-      github.ref }}
-    cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    group: >-
+      ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' &&
+      github.event.pull_request.number || (github.event_name == 'push' &&
+      github.ref_type == 'branch' && github.ref) || github.run_id }}
+    cancel-in-progress: >-
+      ${{ github.event_name == 'pull_request' || (github.event_name == 'push' &&
+      github.ref_type == 'branch') }}
   ```
+
+  A newer push cancels the older run of its branch or pull request. Every other
+  run, such as a tag's or a manual one, gets a group of its own from
+  `github.run_id`, since a run that waits in a shared group is cancelled when a
+  newer one joins it.
 
 - **Never use `github.ref` or `github.workflow` in `group`.** In the caller,
   `github.workflow` is the caller's own name, and on a merged pull request
