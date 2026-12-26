@@ -46,3 +46,9 @@ proposed again without new evidence.
   `uses: ./ci-verdict`. It is the gate the `ci-verdict` self-test reports to, so
   a verdict action that wrongly passed everything would pass over its own
   failing test: the gate must not run the code under test.
+- **Moving the publish secrets into each repository's `release` environment**,
+  2026-12-26, by the owner for every repository. `CARGO_REGISTRY_TOKEN`,
+  `AUR_SSH_KEY`, `BREW_SSH_KEY` and `SCOOP_SSH_KEY` stay organisation secrets,
+  so that each is rotated in one place. The accepted cost: every job of a
+  repository can read them, not only those that name the environment, whose `v*`
+  tag policy still gates the publish jobs.

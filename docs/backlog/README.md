@@ -6,7 +6,6 @@ deletes its file and its line.
 
 ## Waiting on the owner
 
-- [Publish secrets: the `release` environment or the organisation](publish-secrets-home.md)
 - [Plan 07: whether to start it, and its four decisions](refactor-plan-decisions.md)
 
 ## Next
@@ -15,6 +14,7 @@ deletes its file and its line.
 - [A release left half-uploaded cannot be finished by re-running it](half-uploaded-release.md)
 - [A misspelt `rust-checks` boolean turns a check off](rust-checks-misspelt-boolean.md)
 - [The generated `brew-tap` formula tests a binary it may not install](brew-tap-formula-test-binary.md)
+- [The packaging docs put the publish secrets in the wrong place](readme-secret-home.md)
 
 ## Publishing and packaging
 
