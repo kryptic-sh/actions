@@ -406,7 +406,7 @@ alpine:
   steps:
     - uses: actions/checkout@v7
     # The rest comes from the tmxr-cli package's Cargo.toml.
-    - uses: kryptic-sh/actions/alpine-apk@v0.11.0
+    - uses: kryptic-sh/actions/alpine-apk@v0.11.1
       with:
         package: tmxr-cli
 ```
@@ -548,7 +548,7 @@ aur:
   steps:
     - uses: actions/checkout@v7
     # The rest comes from the tmxr-cli package's Cargo.toml.
-    - uses: kryptic-sh/actions/aur-bin@v0.11.0
+    - uses: kryptic-sh/actions/aur-bin@v0.11.1
       with:
         ssh-key: ${{ secrets.AUR_SSH_KEY }}
         package: tmxr-cli
@@ -733,7 +733,7 @@ brew:
   steps:
     - uses: actions/checkout@v7
     # The rest comes from the tmxr-cli package's Cargo.toml.
-    - uses: kryptic-sh/actions/brew-tap@v0.11.0
+    - uses: kryptic-sh/actions/brew-tap@v0.11.1
       with:
         ssh-key: ${{ secrets.BREW_SSH_KEY }}
         package: tmxr-cli
@@ -886,7 +886,7 @@ scoop:
   steps:
     - uses: actions/checkout@v7
     # The rest, notes included, comes from the tmxr-cli package's Cargo.toml.
-    - uses: kryptic-sh/actions/scoop-bucket@v0.11.0
+    - uses: kryptic-sh/actions/scoop-bucket@v0.11.1
       with:
         ssh-key: ${{ secrets.SCOOP_SSH_KEY }}
         package: tmxr-cli
@@ -952,9 +952,9 @@ deps:
     - uses: actions/checkout@<sha> # vX.Y.Z
       with:
         persist-credentials: false
-    - uses: kryptic-sh/actions/cargo-deny@v0.11.0
-    - uses: kryptic-sh/actions/cargo-audit@v0.11.0
-    - uses: kryptic-sh/actions/machete@v0.11.0
+    - uses: kryptic-sh/actions/cargo-deny@v0.11.1
+    - uses: kryptic-sh/actions/cargo-audit@v0.11.1
+    - uses: kryptic-sh/actions/machete@v0.11.1
 ```
 
 The check actions, `miri` and the packaging actions call the scripts in `lib/`
@@ -1052,7 +1052,7 @@ clippy:
     - uses: actions/checkout@<sha> # vX.Y.Z
       with:
         persist-credentials: false
-    - uses: kryptic-sh/actions/rust-setup@v0.11.0
+    - uses: kryptic-sh/actions/rust-setup@v0.11.1
       with:
         components: clippy
     - run: cargo clippy --all-targets --locked -- -D warnings
@@ -1243,7 +1243,7 @@ checks:
       with:
         persist-credentials: false
     - id: checks
-      uses: kryptic-sh/actions/rust-checks@v0.11.0
+      uses: kryptic-sh/actions/rust-checks@v0.11.1
       with:
         fmt: ${{ matrix.os == 'ubuntu-latest' }}
         doc: ${{ matrix.os == 'ubuntu-latest' }}
@@ -1320,7 +1320,7 @@ miri:
     - uses: actions/checkout@<sha> # vX.Y.Z
       with:
         persist-credentials: false
-    - uses: kryptic-sh/actions/miri@v0.11.0
+    - uses: kryptic-sh/actions/miri@v0.11.1
       with:
         miriflags: -Zmiri-disable-isolation
         tests: |
@@ -1343,7 +1343,7 @@ ci-result:
   runs-on: ubuntu-latest
   timeout-minutes: 5
   steps:
-    - uses: kryptic-sh/actions/ci-verdict@v0.11.0
+    - uses: kryptic-sh/actions/ci-verdict@v0.11.1
       with:
         needs: ${{ toJSON(needs) }}
 ```
@@ -1401,7 +1401,7 @@ beside them: a list and its files drift apart, and an item nobody lists is work
 nobody sees. It runs on Linux, macOS and Windows, after a checkout.
 
 ```yaml
-- uses: kryptic-sh/actions/docs-lists@v0.11.0
+- uses: kryptic-sh/actions/docs-lists@v0.11.1
 ```
 
 Every problem is reported with its file and line, and then the step fails:
@@ -1462,7 +1462,7 @@ permissions: {}
 
 jobs:
   cancel:
-    uses: kryptic-sh/actions/.github/workflows/cancel-closed-pr.yml@v0.11.0
+    uses: kryptic-sh/actions/.github/workflows/cancel-closed-pr.yml@v0.11.1
     with:
       group: ci-CI-${{ github.event.pull_request.number }}
 ```
@@ -1515,7 +1515,7 @@ cancelled.
     strategy:
       matrix:
         workflow: [CI, Nix]
-    uses: kryptic-sh/actions/.github/workflows/cancel-closed-pr.yml@v0.11.0
+    uses: kryptic-sh/actions/.github/workflows/cancel-closed-pr.yml@v0.11.1
     with:
       group: ci-${{ matrix.workflow }}-${{ github.event.pull_request.number }}
   ```
@@ -1543,12 +1543,12 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@<sha> # vX.Y.Z
-      - uses: kryptic-sh/actions/github-release@v0.11.0
+      - uses: kryptic-sh/actions/github-release@v0.11.1
         with:
           files: |
             dist/*.tar.gz
             dist/SHA256SUMS
-      - uses: kryptic-sh/actions/crates-publish@v0.11.0
+      - uses: kryptic-sh/actions/crates-publish@v0.11.1
         with:
           token: ${{ secrets.CARGO_REGISTRY_TOKEN }}
 ```
@@ -1576,7 +1576,7 @@ rehearse-release:
     contents: read
   steps:
     - uses: actions/checkout@<sha> # vX.Y.Z
-    - uses: kryptic-sh/actions/crates-publish@v0.11.0
+    - uses: kryptic-sh/actions/crates-publish@v0.11.1
       with:
         dry-run: 'true'
 ```

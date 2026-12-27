@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-28
+
 ### Changed
 
 - `crates-publish`: a `429` is retried for as long as the run's rate-limit
@@ -22,6 +24,11 @@ and this project adheres to
 - `ci-verdict`: the documented job condition is `if: ${{ !cancelled() }}` in
   place of `always()`, which kept a cancelled run waiting for a runner while it
   held back the newer one. Change it in your workflow; the action is the same.
+- `cancel-closed-pr.yml`: the README's `concurrency` example gives each tag and
+  manual run, and each push run started again by hand, a group of its own. In
+  the old example's shared group, a newer run could cancel it, for a tag only
+  while it waited. Change it in your workflow; the reusable workflow is the
+  same.
 
 ## [0.11.0] - 2026-12-26
 
@@ -577,7 +584,8 @@ and this project adheres to
   not expanded), `token` (default `github.token`, needs contents write),
   `overwrite`, `dry-run` (print the body and file list, create nothing).
 
-[Unreleased]: https://github.com/kryptic-sh/actions/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/kryptic-sh/actions/compare/v0.11.1...HEAD
+[0.11.1]: https://github.com/kryptic-sh/actions/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/kryptic-sh/actions/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/kryptic-sh/actions/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/kryptic-sh/actions/compare/v0.8.1...v0.9.0
