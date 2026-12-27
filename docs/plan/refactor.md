@@ -19,7 +19,7 @@ again.
 | File                        | Lines | Verdict                                                                                                              |
 | --------------------------- | ----: | -------------------------------------------------------------------------------------------------------------------- |
 | `.github/workflows/ci.yml`  | 2,136 | split: one reusable workflow per action's tests, `test-<action>.yml`; `ci.yml` keeps lint, the calls and `ci-result` |
-| `crates-publish/publish.sh` |   634 | split: `registry.sh`, `compare.sh`, `upload.sh`, `order.sh`                                                          |
+| `crates-publish/publish.sh` |   650 | split: `registry.sh`, `compare.sh`, `upload.sh`, `order.sh`                                                          |
 | `brew-tap/lib.sh`           |   477 | split: `render.sh`, `check.sh`; the input checks and target helpers stay                                             |
 | `brew-tap/build.sh`         |   321 | the formula checks go to `brew-tap/check.sh`                                                                         |
 | `aur-bin/build.sh`          |   321 | the `.SRCINFO` checks go to `aur-bin/check.sh`                                                                       |
@@ -116,7 +116,6 @@ package format each writes.
 
 | Old                                           | New                                                | Kind                 |
 | --------------------------------------------- | -------------------------------------------------- | -------------------- |
-| `MAX_ATTEMPTS`                                | `RATE_LIMIT_ATTEMPTS`                              | constant             |
 | `FALLBACK_WAIT_SECS`                          | `RATE_LIMIT_RETRY_DELAY_SECS`                      | constant             |
 | `SERVER_ERROR_WAIT_SECS`                      | `SERVER_ERROR_RETRY_DELAY_SECS`                    | constant             |
 | `LAG_RETRY_SECS`                              | `LAG_RETRY_DELAY_SECS`                             | constant             |
@@ -223,12 +222,12 @@ on every new file.
 6. **`publish.sh`** (3 moves): `registry.sh` (`USER_AGENT`, `test_url`, the
    index and API URLs, `INDEX_POLL_SECS`, the reads, `wait_for_index`),
    `compare.sh` (`differing_files`, and `DOWNLOAD_URL`, which only it reads),
-   `upload.sh` (retry constants, `check_landed`, `publish_crate`). Keep:
-   `lib.sh` stays pure. `DOWNLOAD_URL` is set through `test_url`, so
-   `publish.sh` sources `registry.sh` first, where the URLs are set today: a bad
-   test URL is still reported before the other input checks. The shared
-   `readonly INDEX_URL API_URL DOWNLOAD_URL` line is split between the two
-   files.
+   `upload.sh` (retry constants, `rate_waited`, `check_landed`,
+   `publish_crate`). Keep: `lib.sh` stays pure. `DOWNLOAD_URL` is set through
+   `test_url`, so `publish.sh` sources `registry.sh` first, where the URLs are
+   set today: a bad test URL is still reported before the other input checks.
+   The shared `readonly INDEX_URL API_URL DOWNLOAD_URL` line is split between
+   the two files.
 
 **Fix B, before slice 7:** the generated `brew-tap` formula's `test` block runs
 only a binary the formula installs.

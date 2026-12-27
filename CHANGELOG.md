@@ -10,6 +10,15 @@ and this project adheres to
 
 ### Changed
 
+- `crates-publish`: a `429` is retried for as long as the run's rate-limit
+  waits, all crates together, stay within 90 minutes, in place of six attempts
+  per crate, so a release is no longer given up on while another repository's
+  takes the account's publish slots. Each wait has up to 30 seconds added at
+  random. A publish job needs a `timeout-minutes` long enough for that wait.
+  crates.io limits new crates more tightly (by default a burst of 5, then one
+  per 10 minutes), so a first release of more than about 13 new crates passes
+  the 90 minutes and fails; each re-run continues where it stopped, skipping
+  what is published.
 - `ci-verdict`: the documented job condition is `if: ${{ !cancelled() }}` in
   place of `always()`, which kept a cancelled run waiting for a runner while it
   held back the newer one. Change it in your workflow; the action is the same.

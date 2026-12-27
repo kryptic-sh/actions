@@ -32,6 +32,9 @@ out="$scratch/out.log"
 gh_out="$scratch/github_output"
 real_cargo=$(command -v cargo)
 real_curl=$(command -v curl)
+# Far more real publishes than any case needs: the shim refuses past it, so a
+# publish.sh that never gives up fails the case instead of hanging the suite.
+max_publish_calls=1000
 
 port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 python3 -m http.server "$port" --bind 127.0.0.1 --directory "$www" >"$scratch/server.log" 2>&1 &
@@ -48,7 +51,12 @@ export CRATES_PUBLISH_TEST_DOWNLOAD_URL="http://127.0.0.1:${port}/dl"
 # and every `cargo publish` in publish-args. A real publish fails with a 429
 # once per crate, then "publishes" by writing the crate into the fake index.
 # SHIM_MODE changes that:
+#   many-429             fails with a 429 MANY_429S times per crate, then
+#                        publishes
 #   always-429           keeps failing with 429s
+#   app-always-429       like many-429 for core; the app keeps failing with 429s
+#   past-429             keeps failing with 429s whose timestamp has passed
+#   untimed-429          keeps failing with 429s that carry no timestamp
 #   build-error          fails with a compiler error that merely contains ":429:"
 #   server-error         fails with a 503 once per crate, then publishes
 #   server-error-always  fails with a 503 every time
@@ -79,6 +87,10 @@ fi
 if [ "\${1:-}" = publish ] && [[ " \$* " != *" --dry-run "* ]]; then
   crate=\$3
   echo "\$crate" >>"$scratch/publish-calls"
+  if [ "\$(wc -l <"$scratch/publish-calls")" -gt $max_publish_calls ]; then
+    echo "error: test shim: more than $max_publish_calls publish calls, the script is not giving up" >&2
+    exit 101
+  fi
   first=true
   [ -e "$scratch/limited-\$crate" ] && first=false
   : >"$scratch/limited-\$crate"
@@ -87,8 +99,12 @@ if [ "\${1:-}" = publish ] && [[ " \$* " != *" --dry-run "* ]]; then
     mkdir -p "\$path"
     printf '{"name":"%s","vers":"0.1.0","cksum":"published-by-shim"}\n' "\$crate" >"\$path/\$crate"
   }
+  many_429() {
+    echo x >>"$scratch/attempts-\$crate"
+    [ "\$(wc -l <"$scratch/attempts-\$crate")" -gt "\$MANY_429S" ] || rate_limit
+  }
   rate_limit() {
-    stamp=\$(date -u -d '+120 seconds' '+%a, %d %b %Y %H:%M:%S GMT')
+    stamp=\$(date -u -d "\${1:-+120 seconds}" '+%a, %d %b %Y %H:%M:%S GMT')
     echo "error: failed to publish: 429 Too Many Requests: try again after \$stamp and see https://crates.io/docs/rate-limits for more information" >&2
     exit 101
   }
@@ -108,7 +124,17 @@ if [ "\${1:-}" = publish ] && [[ " \$* " != *" --dry-run "* ]]; then
       echo "error[E0308]: mismatched types --> src/lib.rs:429:5" >&2
       exit 101
       ;;
+    many-429) many_429 ;;
     always-429) rate_limit ;;
+    app-always-429)
+      [ "\$crate" = "$app" ] && rate_limit
+      many_429
+      ;;
+    past-429) rate_limit '-1 hour' ;;
+    untimed-429)
+      echo "error: failed to publish: 429 Too Many Requests" >&2
+      exit 101
+      ;;
     "") [ "\$first" = true ] && rate_limit ;;
     server-error) [ "\$first" = true ] && server_error ;;
     server-error-always) server_error ;;
@@ -268,7 +294,8 @@ unpublish() {
 
 reset_shims() {
   rm -f "$scratch/publish-calls" "$scratch/publish-args" "$scratch/sleeps" "$scratch/curl-calls" \
-    "$scratch/limited-$core" "$scratch/limited-$app" "$scratch/api-down" "$scratch/api-down-always" "$scratch/land-after-sleep"
+    "$scratch/limited-$core" "$scratch/limited-$app" \
+    "$scratch/attempts-$core" "$scratch/attempts-$app" "$scratch/api-down" "$scratch/api-down-always" "$scratch/land-after-sleep"
   rm -rf "$www/index" "$www/dl" "$www/api"
 }
 
@@ -467,7 +494,8 @@ run_script INPUT_DRY_RUN=false INPUT_TOKEN=fake || fail "real run"
 [ "$(sed -n 1p "$scratch/publish-calls")" = "$core" ] || fail "core was not attempted first"
 [ "$(wc -l <"$scratch/publish-calls")" -eq 4 ] || fail "want 4 publish calls (a 429 and a success each)"
 while read -r secs; do
-  { [ "$secs" -ge 100 ] && [ "$secs" -le 140 ]; } || fail "slept ${secs}s, want the timestamp's ~135s"
+  { [ "$secs" -ge 100 ] && [ "$secs" -le 170 ]; } ||
+    fail "slept ${secs}s, want the timestamp's ~135s and up to 30s more"
 done <"$scratch/sleeps"
 [ "$(wc -l <"$scratch/sleeps")" -eq 2 ] || fail "want one sleep per 429"
 echo "ok: real run retries 429 by timestamp and publishes in order"
@@ -513,12 +541,64 @@ expect_fail "build error with :429:" "not a rate limit" INPUT_DRY_RUN=false INPU
 [ "$(wc -l <"$scratch/publish-calls")" -eq 1 ] || fail "a build error was retried"
 [ ! -e "$scratch/sleeps" ] || fail "a build error slept"
 
-# 11. Rate limited on every attempt: all attempts are made, and there is no
-#     sleep after the last one.
+# 11. Rate limits are waited out by time, not by a number of attempts.
 reset_shims
-expect_fail "always rate limited" "after 6 attempts" INPUT_DRY_RUN=false INPUT_TOKEN=fake SHIM_MODE=always-429
-[ "$(wc -l <"$scratch/publish-calls")" -eq 6 ] || fail "want 6 attempts"
-[ "$(wc -l <"$scratch/sleeps")" -eq 5 ] || fail "want a sleep between attempts only, not after the last"
+real_run SHIM_MODE=many-429 MANY_429S=8 || fail "real run with 8 429s per crate"
+[ "$(output_of published)" = "$core $app" ] || fail "published is '$(output_of published)' after many 429s"
+[ "$(calls_of "$core")" -eq 9 ] || fail "want 8 429s and then a success for ${core}"
+[ "$(calls_of "$app")" -eq 9 ] || fail "want 8 429s and then a success for ${app}"
+echo "ok: many 429s and then success"
+
+# The seconds slept in all, and the longest sleep.
+slept_total() { awk '{ total += $1 } END { print total + 0 }' "$scratch/sleeps"; }
+longest_sleep() { sort -n "$scratch/sleeps" | tail -1; }
+
+# gave_up_at_the_limit: the waits fill the limit without passing it (one more
+# would have), there is no sleep after the last attempt, and the error says how
+# long was waited.
+gave_up_at_the_limit() {
+  local total
+  total=$(slept_total)
+  [ "$total" -le 5400 ] || fail "slept ${total}s, past the 5400s limit"
+  [ "$total" -gt $((5400 - 170)) ] || fail "gave up after only ${total}s of the 5400s limit"
+  grep -qF "still rate limited after waiting ${total}s in this run" "$out" ||
+    fail "the error does not say that it waited ${total}s"
+}
+
+# 11-i. Rate limited for good: the run ends at the limit.
+reset_shims
+expect_fail "always rate limited" "would pass the 5400s limit" INPUT_DRY_RUN=false INPUT_TOKEN=fake SHIM_MODE=always-429
+gave_up_at_the_limit
+[ "$(calls_of "$core")" -eq $(($(wc -l <"$scratch/sleeps") + 1)) ] || fail "want a sleep between attempts only, not after the last"
+
+# 11-ii. The limit is for the whole run: what one crate waited counts against
+#        the next.
+reset_shims
+expect_fail "rate limited across crates" "publish failed for ${app}: still rate limited" \
+  INPUT_DRY_RUN=false INPUT_TOKEN=fake SHIM_MODE=app-always-429 MANY_429S=20
+[ "$(calls_of "$core")" -eq 21 ] || fail "want ${core} published after 20 429s"
+gave_up_at_the_limit
+
+# 11-iii. A timestamp in the past waits the 15s floor plus the random delay:
+#         every wait is within 15..45s, and they spread over that range.
+reset_shims
+expect_fail "429 with a past timestamp" "would pass the 5400s limit" INPUT_DRY_RUN=false INPUT_TOKEN=fake SHIM_MODE=past-429
+shortest=$(sort -n "$scratch/sleeps" | head -1)
+longest=$(longest_sleep)
+{ [ "$shortest" -ge 15 ] && [ "$longest" -le 45 ]; } || fail "waits of ${shortest}..${longest}s, want 15..45s"
+# Over a hundred random waits, missing either end by 6s is all but impossible.
+{ [ "$shortest" -le 20 ] && [ "$longest" -ge 40 ]; } || fail "waits of only ${shortest}..${longest}s: no random delay up to 30s"
+[ "$(slept_total)" -le 5400 ] || fail "slept past the limit on past timestamps"
+
+# 11-iv. No timestamp waits the fallback plus the random delay.
+reset_shims
+expect_fail "429 without a timestamp" "would pass the 5400s limit" INPUT_DRY_RUN=false INPUT_TOKEN=fake SHIM_MODE=untimed-429
+while read -r secs; do
+  { [ "$secs" -ge 660 ] && [ "$secs" -le 690 ]; } || fail "slept ${secs}s without a timestamp, want 660..690s"
+done <"$scratch/sleeps"
+[ "$(sort -u "$scratch/sleeps" | wc -l)" -gt 1 ] || fail "every wait without a timestamp is the same: no random delay"
+{ [ "$(slept_total)" -le 5400 ] && [ "$(slept_total)" -gt $((5400 - 690)) ]; } || fail "slept $(slept_total)s in all without a timestamp"
+echo "ok: rate limit waits are bounded and jittered"
 
 # 11a. A server error is retried, after a wait.
 reset_shims

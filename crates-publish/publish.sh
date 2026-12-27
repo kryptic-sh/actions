@@ -48,8 +48,17 @@ INDEX_URL=$(test_url CRATES_PUBLISH_TEST_INDEX_URL https://index.crates.io)
 API_URL=$(test_url CRATES_PUBLISH_TEST_API_URL https://crates.io/api/v1/crates)
 DOWNLOAD_URL=$(test_url CRATES_PUBLISH_TEST_DOWNLOAD_URL https://static.crates.io/crates)
 readonly INDEX_URL API_URL DOWNLOAD_URL
-# Publish attempts per crate while crates.io rate limits us.
-readonly MAX_ATTEMPTS=6
+# The most this run sleeps on 429s, all crates together. The limit is the
+# account's, so a release in another repository takes slots while this one
+# waits, about one a minute for a large workspace: a small release may have to
+# wait until that one is done, however many 429s that takes. It is for the whole
+# run, not each crate, so the waits of many crates together stay within it. It
+# leaves room in a 120-minute job for the builds, while a job with a shorter
+# timeout is cut off first.
+readonly RATE_LIMIT_MAX_WAIT_SECS=5400
+# The most added, at random, to each 429 wait, so two runs that were refused
+# together do not keep asking at the same second.
+readonly RATE_LIMIT_JITTER_SECS=30
 # Wait when a 429 carries no parsable timestamp: the "updates to existing
 # crates" bucket refills about once a minute, so this is generous on purpose.
 readonly FALLBACK_WAIT_SECS=660
@@ -366,8 +375,12 @@ wait_for_index() {
   done
 }
 
+# Seconds slept on 429s so far, across every crate of this run.
+rate_waited=0
+
 # Publishes one crate. Three failures are retried, each with its own bound:
-#   - a 429, after the wait the server names (up to MAX_ATTEMPTS attempts);
+#   - a 429, after the wait the server names plus a random delay, until the
+#     run's waits would pass RATE_LIMIT_MAX_WAIT_SECS;
 #   - a server error (5xx, "Application Error"). The upload may still commit
 #     after the error, so the API is asked whether it landed (which counts as
 #     published) right away and again after the wait, before the upload is
@@ -380,7 +393,7 @@ wait_for_index() {
 # Anything else fails at once.
 publish_crate() {
   local crate="$1" version="$2" log="$workdir/publish_$1.log"
-  local rate_limits=0 server_errors=0 lags=0 wait_info dep landed recheck=false
+  local server_errors=0 lags=0 wait_info wait_secs jitter reason dep landed recheck=false
   while :; do
     if [ "$recheck" = true ]; then
       recheck=false
@@ -396,20 +409,23 @@ publish_crate() {
       return 0
     fi
     if is_rate_limited "$log"; then
-      rate_limits=$((rate_limits + 1))
-      # Nothing to wait for once the attempts are used up.
-      if [ "$rate_limits" -ge "$MAX_ATTEMPTS" ]; then
-        echo "::error::publish failed for ${crate} after ${MAX_ATTEMPTS} attempts"
+      wait_info=$(rate_limit_wait "$log")
+      jitter=$((RANDOM % (RATE_LIMIT_JITTER_SECS + 1)))
+      if [ -n "$wait_info" ]; then
+        wait_secs=$((${wait_info%% *} + jitter))
+        reason="until ${wait_info#* }"
+      else
+        wait_secs=$((FALLBACK_WAIT_SECS + jitter))
+        reason="no parsable timestamp"
+      fi
+      # A wait that would end past the limit is never started.
+      if [ $((rate_waited + wait_secs)) -gt "$RATE_LIMIT_MAX_WAIT_SECS" ]; then
+        echo "::error::publish failed for ${crate}: still rate limited after waiting ${rate_waited}s in this run, and the next wait of ${wait_secs}s would pass the ${RATE_LIMIT_MAX_WAIT_SECS}s limit"
         return 1
       fi
-      wait_info=$(rate_limit_wait "$log")
-      if [ -n "$wait_info" ]; then
-        echo "::warning::rate limited publishing ${crate}, sleeping ${wait_info%% *}s until ${wait_info#* }"
-        sleep "${wait_info%% *}"
-      else
-        echo "::warning::rate limited publishing ${crate}, sleeping ${FALLBACK_WAIT_SECS}s (no parsable timestamp)"
-        sleep "$FALLBACK_WAIT_SECS"
-      fi
+      echo "::warning::rate limited publishing ${crate}, sleeping ${wait_secs}s (${reason}, ${jitter}s of it random)"
+      sleep "$wait_secs"
+      rate_waited=$((rate_waited + wait_secs))
     elif is_server_error "$log"; then
       landed=0
       check_landed "$crate" "$version" || landed=$?

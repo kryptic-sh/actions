@@ -19,7 +19,6 @@ deletes its file and its line.
 
 - [buffr publishes its release, cask and manifest itself](buffr-own-publish-steps.md)
 - [The `crates-publish` release candidate rule misses two cases](crates-publish-candidate-rule.md)
-- [Two releases at once share the crates.io rate limit](crates-publish-shared-rate-limit.md)
 - [The default container image digests are not re-pinned](image-digests-not-repinned.md)
 - [Published packaging files are only partly checked](package-output-checks.md)
 - [An old or concurrent release can break a tap, bucket or AUR push](publish-downgrade-and-race.md)

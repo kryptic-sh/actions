@@ -32,8 +32,9 @@ rate_limit_wait() {
   [ -n "$stamp" ] || return 0
   target=$(date -d "$stamp" +%s 2>/dev/null) || return 0
   secs=$((target - $(date +%s) + 15))
-  # A floor for a stamp already in the past, never a cap: sleeping less than
-  # the server asked for burns an attempt and pushes the next slot out.
+  # A floor for a stamp already in the past, never a cap: asking before the
+  # time the server named is only refused again, after another package and
+  # verify build.
   [ "$secs" -lt 15 ] && secs=15
   printf '%s %s\n' "$secs" "$stamp"
 }

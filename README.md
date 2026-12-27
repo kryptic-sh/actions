@@ -72,7 +72,14 @@ Built from the publish loop the org's repos grew. It:
   comparison that cannot be made, such as a failed download, fails. A published
   version that is yanked fails too: cut a new version;
 - retries a `429` by the RFC 1123 timestamp crates.io gives (an 11-minute wait
-  when there is none), up to six attempts per crate;
+  when there is none), each wait with up to 30 seconds added at random, for as
+  long as the run's waits for all crates together stay within 90 minutes; a wait
+  that would pass that is not started and the run fails. The rate limit is the
+  account's, so this lets a release wait out another repository's. A job with a
+  shorter `timeout-minutes` ends the wait first. crates.io limits new crates
+  more tightly (by default a burst of 5, then one per 10 minutes), so a first
+  release of more than about 13 new crates passes the 90 minutes and fails; each
+  re-run continues where it stopped, skipping what is published;
 - retries an upload crates.io answered with a server error (a 5xx status or its
   "Application Error" page) after 60 seconds, up to three times. The upload can
   still commit after the error, so the crates.io API is asked whether the
