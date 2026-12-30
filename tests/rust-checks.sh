@@ -2,8 +2,9 @@
 # Checks rust-checks' scripts and action.yml with no toolchain and no network:
 # the tool list tools.sh hands install-action (and the versions it takes from
 # the check actions), the clippy runs clippy.sh makes and the commands run.sh
-# runs, with the fmt-alias, feature inputs and nextest-args it takes or refuses,
-# against a `cargo` stand-in, the verdict verdict.sh reaches from step outcomes,
+# runs, with the fmt-alias, feature inputs, nextest-args and clippy-targets it
+# takes or refuses, against a `cargo` stand-in, the verdict verdict.sh reaches
+# from step outcomes,
 # that the action gates every check on its setup and reads it in that verdict,
 # passes those inputs to run.sh, and that its setup steps are rust-setup's, line
 # for line but for the lines allowed to differ. The checks themselves run on a
@@ -119,11 +120,12 @@ echo "stdin: $(cat)" >>"$CALLS"
 SHIM
 chmod +x "$scratch/bin/cargo"
 
-# clippy <mode> <extra> <sets> [FAIL_ON]: runs clippy.sh with the stand-in;
-# <mode> is empty or --feature-sets.
+# clippy <mode> <extra> <sets> [FAIL_ON] [targets]: runs clippy.sh with the
+# stand-in; <mode> is empty, --feature-sets or --targets.
 clippy() {
   : >"$calls"
-  CALLS="$calls" PATH="$scratch/bin:$PATH" FAIL_ON=${4:-} INPUT_EXTRA_CLIPPY_ARGS=$2 INPUT_FEATURE_SETS=$3 \
+  CALLS="$calls" PATH="$scratch/bin:$PATH" FAIL_ON=${4:-} INPUT_EXTRA_CLIPPY_ARGS=$2 \
+    INPUT_FEATURE_SETS=$3 INPUT_CLIPPY_TARGETS=${5:-} \
     bash "$root/rust-checks/clippy.sh" ${1:+"$1"} </dev/null >"$out" 2>&1
 }
 args() { grep '^args: ' "$calls" || true; }
@@ -203,6 +205,43 @@ for case in 'extra-clippy-args|-- -W clippy::pedantic|' 'clippy-feature-sets||--
   [ -z "$(args)" ] || fail "a '--' in $name: cargo ran before the refusal"
 done
 echo "ok: a '--' in either input is refused before anything runs"
+
+# --targets runs once per target triple, with extra-clippy-args, carrying on
+# past a failed target and refusing invalid tokens before anything runs.
+clippy --targets '' '' '' $' \n , \n ' || fail "blank clippy-targets failed"
+[ -z "$(args)" ] || fail "blank clippy-targets ran clippy"
+grep -qF '::notice::clippy-targets has no target' "$out" || fail "blank clippy-targets: no notice"
+echo "ok: blank clippy-targets runs nothing"
+
+targets=$'aarch64-apple-darwin, x86_64-pc-windows-msvc\n  x86_64-pc-windows-gnu'
+clippy --targets --all-features '' '' "$targets" || fail "three clippy-targets failed"
+[ "$(args)" = "$(printf '%s\n' "$base --all-features --target aarch64-apple-darwin -- -D warnings" \
+  "$base --all-features --target x86_64-pc-windows-msvc -- -D warnings" \
+  "$base --all-features --target x86_64-pc-windows-gnu -- -D warnings")" ] || fail "three clippy-targets: wrong calls"
+[ "$(grep -c '^stdin: $' "$calls")" -eq 3 ] || fail "cargo was handed some of clippy-targets as stdin"
+clippy --targets '-p core' '' '' 'aarch64-apple-darwin' || fail "clippy-targets with -p failed"
+[ "$(args)" = "$pkgbase -p core --target aarch64-apple-darwin -- -D warnings" ] || fail "clippy-targets with -p: wrong call"
+echo "ok: one run per target triple, with extra-clippy-args and no stdin passed on"
+
+if clippy --targets '' '' 'windows-msvc' "$targets"; then
+  fail "a failing target passed"
+fi
+[ "$(args | wc -l)" -eq 3 ] || fail "a failing target stopped the runs after it"
+grep -qxF '::error::clippy failed for target: x86_64-pc-windows-msvc' "$out" \
+  || fail "a failing target was not named"
+[ "$(grep -c '::error::' "$out")" -eq 1 ] || fail "a passing target was named as failed"
+echo "ok: a failing target fails the step, after every target ran"
+
+# shellcheck disable=SC2016
+for bad in '-p' '--target' '--' '_bad' 'a;b' '$(id)' 'a/b' 'a.b' 'caf'$'\xc3\xa9'; do
+  if clippy --targets '' '' '' "aarch64-apple-darwin $bad"; then
+    fail "clippy-targets '$bad' was accepted by clippy.sh"
+  fi
+  grep -qxF "::error::clippy-targets must be Rust target triples (ASCII letters, digits, '_' or '-', starting with a letter or digit) separated by commas or whitespace, not '$bad'" \
+    "$out" || fail "clippy-targets '$bad': wrong message"
+  [ -z "$(args)" ] || fail "clippy-targets '$bad': cargo ran before the refusal"
+done
+echo "ok: invalid clippy-targets tokens are refused by clippy.sh before anything runs"
 
 # run.sh with the same stand-in: each check's command, with the feature inputs
 # on all four and nextest-args on nextest alone.
@@ -353,23 +392,43 @@ for arg in -F -Ffuzzing --features --features=fuzzing --all-features --no-defaul
 done
 echo "ok: nextest-args selecting packages or features is refused"
 
+# clippy-targets validation and normalization in run.sh --validate.
+: >"$gh_out"
+run_check --validate GITHUB_OUTPUT="$gh_out" \
+  INPUT_CLIPPY_TARGETS=$'aarch64-apple-darwin, x86_64-pc-windows-msvc\n  x86_64-pc-windows-gnu' \
+  || fail "--validate refused valid clippy-targets"
+[ "$(cat "$gh_out")" = 'clippy-targets=aarch64-apple-darwin,x86_64-pc-windows-msvc,x86_64-pc-windows-gnu' ] \
+  || fail "clippy-targets normalization: wrong output $(cat "$gh_out")"
+: >"$gh_out"
+run_check --validate GITHUB_OUTPUT="$gh_out" INPUT_CLIPPY_TARGETS=$' \n , ' \
+  || fail "--validate refused blank clippy-targets"
+[ "$(cat "$gh_out")" = 'clippy-targets=' ] \
+  || fail "blank clippy-targets normalization: wrong output $(cat "$gh_out")"
+# shellcheck disable=SC2016
+for bad in '-p' '--target' '--' '_bad' 'a;b' '$(id)' 'a/b' 'a.b' 'caf'$'\xc3\xa9'; do
+  refused "clippy-targets '$bad'" \
+    "clippy-targets must be Rust target triples (ASCII letters, digits, '_' or '-', starting with a letter or digit) separated by commas or whitespace, not '$bad'" \
+    INPUT_CLIPPY_TARGETS="aarch64-apple-darwin $bad"
+done
+echo "ok: clippy-targets is validated and normalized by run.sh"
+
 # verdict.sh on synthetic outcomes.
 verdict() {
   : >"$gh_out"
   SETUP_OUTCOMES=$1 OUTCOMES=$2 GITHUB_OUTPUT="$gh_out" bash "$root/rust-checks/verdict.sh" >"$out" 2>&1
 }
-setup_ok=$'resolve=success\nsync=skipped\ninstall=success\npins=success\ntools=success\n'
+setup_ok=$'pins=success\nresolve=success\nsync=skipped\ninstall=success\ntools=success\n'
 passing=$'fmt=skipped\ndoc=success\nclippy=success\nbuild=success\ndoc-tests=skipped\n'
 verdict "$setup_ok" "$passing" || fail "passing checks failed"
 [ "$(cat "$gh_out")" = $'setup-step=\nfailed=' ] || fail "passing checks: wrong output"
 grep -qF 'every check passed' "$out" || fail "passing checks: no verdict line"
 echo "ok: success and skipped pass"
 
-if verdict "$setup_ok" $'fmt=failure\ndoc=success\nclippy-feature-sets=failure\nnextest=cancelled\ndoc-tests=success'; then
+if verdict "$setup_ok" $'fmt=failure\ndoc=success\nclippy-feature-sets=failure\nclippy-targets=failure\nnextest=cancelled\ndoc-tests=success'; then
   fail "failing checks passed"
 fi
-[ "$(cat "$gh_out")" = $'setup-step=\nfailed=fmt clippy-feature-sets nextest' ] || fail "failing checks: wrong output"
-grep -qxF '::error::rust-checks: failed: fmt clippy-feature-sets nextest' "$out" \
+[ "$(cat "$gh_out")" = $'setup-step=\nfailed=fmt clippy-feature-sets clippy-targets nextest' ] || fail "failing checks: wrong output"
+grep -qxF '::error::rust-checks: failed: fmt clippy-feature-sets clippy-targets nextest' "$out" \
   || fail "failing checks: not named"
 echo "ok: failed checks are named, in order"
 
@@ -382,16 +441,16 @@ setup_fails() {
     || fail "$1: wrong message"
   [ "$(cat "$gh_out")" = "$(printf 'setup-step=%s\nfailed=setup' "$3")" ] || fail "$1: wrong output"
 }
-setup_fails "a failed toolchain install" $'resolve=success\nsync=success\ninstall=failure\npins=skipped\ntools=skipped' install
-setup_fails "a failed sync" $'resolve=success\nsync=failure\ninstall=skipped\npins=skipped\ntools=skipped' sync
-setup_fails "a refused version" $'resolve=success\nsync=skipped\ninstall=success\npins=failure\ntools=skipped' pins
-setup_fails "a failed tool install" $'resolve=success\nsync=skipped\ninstall=success\npins=success\ntools=failure' tools
+setup_fails "a refused version" $'pins=failure\nresolve=skipped\nsync=skipped\ninstall=skipped\ntools=skipped' pins
+setup_fails "a failed sync" $'pins=success\nresolve=success\nsync=failure\ninstall=skipped\ntools=skipped' sync
+setup_fails "a failed toolchain install" $'pins=success\nresolve=success\nsync=success\ninstall=failure\ntools=skipped' install
+setup_fails "a failed tool install" $'pins=success\nresolve=success\nsync=skipped\ninstall=success\ntools=failure' tools
 setup_fails "no setup outcomes" '' unknown
 echo "ok: a failed setup fails the verdict as 'setup', naming the step"
 
 # With setup failed every check must be skipped; one that ran anyway, even one
 # that passed, is named after `setup`.
-setup_failed=$'resolve=success\nsync=skipped\ninstall=failure\npins=skipped\ntools=skipped'
+setup_failed=$'pins=success\nresolve=success\nsync=skipped\ninstall=failure\ntools=skipped'
 if verdict "$setup_failed" $'fmt=skipped\nclippy=success\nbuild=skipped\nnextest=failure'; then
   fail "checks that ran after a failed setup passed"
 fi
@@ -451,7 +510,7 @@ guard="\${{ !cancelled() && steps.$last.outcome == 'success'"
 for id in $checks; do
   case "$id" in
     fmt | doc | audit | deny | machete | doc-tests) want="      if: $guard && inputs.$id == 'true' }}" ;;
-    clippy-feature-sets) want="      if: $guard && inputs.$id != '' }}" ;;
+    clippy-feature-sets | clippy-targets) want="      if: $guard && inputs.$id != '' }}" ;;
     *) want="      if: $guard }}" ;;
   esac
   [ "$(step_of "$id" | grep -E '^      if: ')" = "$want" ] \
@@ -508,6 +567,23 @@ if grep -F 'inputs.fmt-alias' "$yml" | grep -vxF -- "$alias_env" >"$out"; then
 fi
 echo "ok: fmt-alias reaches run.sh in setup and in the fmt check, through env"
 
+# clippy-targets reaches setup's `pins` step and the clippy-targets check,
+# through env, and never a `run:` script.
+# shellcheck disable=SC2016
+targets_env='        INPUT_CLIPPY_TARGETS: ${{ inputs.clippy-targets }}'
+for id in pins clippy-targets; do
+  grep -qxF -- "$targets_env" <<<"$(step_of "$id")" || { echo "FAIL: step $id does not have: $targets_env"; exit 1; }
+done
+# shellcheck disable=SC2016
+grep -qxF -- '      run: bash "${{ github.action_path }}/clippy.sh" --targets' <<<"$(step_of clippy-targets)" \
+  || { echo "FAIL: step clippy-targets does not run clippy.sh --targets"; exit 1; }
+if grep -F 'inputs.clippy-targets' "$yml" \
+  | grep -vxF -- "$targets_env" \
+  | grep -vxF -- "      if: $guard && inputs.clippy-targets != '' }}" >"$out"; then
+  fail "clippy-targets is used outside an env line or its step guard"
+fi
+echo "ok: clippy-targets reaches run.sh in setup and clippy.sh in the check, through env"
+
 # Every `run:` names its shell, which a composite step must.
 runs=$(grep -cE '^      run: ' "$yml")
 shells=$(grep -cE '^      shell: bash$' "$yml")
@@ -515,11 +591,11 @@ shells=$(grep -cE '^      shell: bash$' "$yml")
 echo "ok: every run step has shell: bash"
 
 # The setup is rust-setup's whole step list, comments and blank lines aside,
-# up to the steps of rust-checks' own. rust-setup's `with:` lines for these
+# between `pins` and `tools`. rust-setup's `with:` lines for these
 # keys are left out of the comparison, and rust-checks must have exactly the
 # line given for each instead (or none, where none is given):
 #   components        always clippy, and rustfmt with `fmt`, not an input;
-#   target            none: the checks build for the runner's own target;
+#   target            the validated, comma-separated `clippy-targets` from `pins`;
 #   build-warnings    fixed at `deny`; a job's CARGO_BUILD_WARNINGS still wins;
 #   cache-key and
 #   cache-shared-key  none: one job per OS, keyed by job, OS and architecture;
@@ -534,22 +610,24 @@ allowed='^        (components|target|build-warnings|cache-key|cache-shared-key|c
 # shellcheck disable=SC2016
 expected=(
   "        components: \${{ inputs.fmt == 'true' && 'clippy,rustfmt' || 'clippy' }}"
+  '        target: ${{ steps.pins.outputs.clippy-targets }}'
   '        build-warnings: deny'
   '        cache-on-failure: ${{ inputs.cache-on-failure }}'
   '        cache-save-if: ${{ inputs.save-if }}'
 )
-# steps_of <action.yml> <first line not to read>: the steps, without comments
-# and blank lines.
+# steps_of <action.yml> <first line to read> <first line not to read>:
+# the steps, without comments and blank lines.
 steps_of() {
-  awk -v stop="$2" '
-    /^  steps:$/ { on = 1; next }
+  awk -v start="$2" -v stop="$3" '
+    start == "" && /^  steps:$/ { on = 1; next }
+    start != "" && $0 == start { on = 1 }
     on && stop != "" && $0 == stop { exit }
     on && !/^ *#/ && !/^ *$/
   ' "$1"
 }
-rust_setup=$(steps_of "$root/rust-setup/action.yml" '' | grep -vE "$allowed")
+rust_setup=$(steps_of "$root/rust-setup/action.yml" '' '' | grep -vE "$allowed")
 [ -n "$rust_setup" ] || { echo "FAIL: no steps found in rust-setup"; exit 1; }
-rust_checks=$(steps_of "$yml" "    - id: pins")
+rust_checks=$(steps_of "$yml" "    - id: resolve" "    - id: tools")
 for line in "${expected[@]}"; do
   [ "$(grep -cxF -- "$line" <<<"$rust_checks")" = 1 ] \
     || { echo "FAIL: rust-checks' setup does not have, once: $line"; exit 1; }

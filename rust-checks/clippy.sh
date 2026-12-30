@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
-# Run clippy for rust-checks, in the current directory: once, or with
-# --feature-sets once per line of INPUT_FEATURE_SETS, carrying on past a failed
-# run so every one is reported.
+# Run clippy for rust-checks, in the current directory: once, with
+# --feature-sets once per line of INPUT_FEATURE_SETS, or with --targets once
+# per target triple in INPUT_CLIPPY_TARGETS, carrying on past a failed run so
+# every one is reported.
 #
-# Usage: clippy.sh [--feature-sets]
+# Usage: clippy.sh [--feature-sets|--targets]
 #   INPUT_EXTRA_CLIPPY_ARGS  cargo arguments added to every run
 #   INPUT_FEATURE_SETS       with --feature-sets: one run per non-blank line,
 #                            with that line's cargo arguments added; with none,
 #                            nothing runs
+#   INPUT_CLIPPY_TARGETS     with --targets: target triples separated by commas
+#                            or whitespace, one `--target <triple>` run each;
+#                            with none, nothing runs
 #
 # Each run is `cargo clippy --workspace --all-targets --locked <extra> <line>
 # -- -D warnings`, without `--workspace` when the extra arguments or the line
@@ -19,15 +23,19 @@
 # `-D warnings` this script passes.
 set -euo pipefail
 
-feature_sets=
+mode=
 case "${1:-}" in
-  --feature-sets) feature_sets=1 ;;
+  --feature-sets | --targets) mode=$1 ;;
   '') ;;
   *)
-    echo "usage: clippy.sh [--feature-sets]" >&2
+    echo "usage: clippy.sh [--feature-sets|--targets]" >&2
     exit 2
     ;;
 esac
+if [ "$#" -gt 1 ]; then
+  echo "usage: clippy.sh [--feature-sets|--targets]" >&2
+  exit 2
+fi
 
 extra_text=${INPUT_EXTRA_CLIPPY_ARGS:-}
 read -ra extra <<<"${extra_text//$'\n'/ }"
@@ -70,9 +78,42 @@ run() {
   cargo clippy "${args[@]}"
 }
 
-if [ -z "$feature_sets" ]; then
+if [ -z "$mode" ]; then
   run
   exit
+fi
+
+if [ "$mode" = --targets ]; then
+  targets_text=${INPUT_CLIPPY_TARGETS:-}
+  targets_text=${targets_text//,/ }
+  read -ra targets <<<"${targets_text//$'\n'/ }"
+  letters=ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz
+  alnum=${letters}0123456789
+  target_re="^[${alnum}][${alnum}_-]*\$"
+  for t in ${targets[@]+"${targets[@]}"}; do
+    if ! [[ "$t" =~ $target_re ]]; then
+      echo "::error::clippy-targets must be Rust target triples (ASCII letters, digits, '_' or '-', starting with a letter or digit) separated by commas or whitespace, not '$t'"
+      exit 1
+    fi
+  done
+
+  if [ "${#targets[@]}" -eq 0 ]; then
+    echo "::notice::clippy-targets has no target, so there is no target run"
+    exit 0
+  fi
+
+  failed=()
+  for t in "${targets[@]}"; do
+    run --target "$t" || failed+=("$t")
+  done
+
+  if [ "${#failed[@]}" -gt 0 ]; then
+    for entry in "${failed[@]}"; do
+      echo "::error::clippy failed for target: $entry"
+    done
+    exit 1
+  fi
+  exit 0
 fi
 
 # Every line is checked before the first run, and the runs happen outside the

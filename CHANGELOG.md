@@ -8,6 +8,16 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- `rust-checks`: a `clippy-targets` input. Accepts a comma- or
+  whitespace-separated list of Rust target triples, validates and installs them
+  with the toolchain, and runs `cargo clippy --target <triple>` for each in a
+  `clippy-targets` step (with `extra-clippy-args`), carrying on past a failed
+  target so every failing target is reported. Anything outside ASCII target
+  triple characters (`[A-Za-z0-9_-]`, starting with a letter or digit) fails
+  setup at its `pins` step.
+
 ## [0.11.1] - 2026-12-28
 
 ### Changed

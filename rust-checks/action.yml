@@ -116,6 +116,16 @@ inputs:
       all in one step.
     required: false
     default: ''
+  clippy-targets:
+    description: >-
+      Rust target triples to install with the toolchain and check with clippy
+      (`--target <triple>`), separated by commas or whitespace. Each target
+      runs with `extra-clippy-args` and carries on past a failed target so
+      every failing target is reported, all in one step. Anything but ASCII
+      target triple characters (letters, digits, `_` or `-`, starting with a
+      letter or digit) is refused.
+    required: false
+    default: ''
   doc-tests:
     description: >-
       Run `cargo test --doc --workspace --locked`, with the feature inputs.
@@ -176,7 +186,7 @@ outputs:
     value: ${{ steps.verdict.outputs.failed }}
   setup-step:
     description: >-
-      The setup step that failed (`resolve`, `sync`, `install`, `pins` or
+      The setup step that failed (`pins`, `resolve`, `sync`, `install` or
       `tools`), or `unknown` when the last setup step was skipped with none
       failed before it, or no setup outcome reached the verdict; empty when
       setup succeeded.
@@ -185,6 +195,26 @@ outputs:
 runs:
   using: composite
   steps:
+    - id: pins
+      shell: bash
+      env:
+        INPUT_NEXTEST_VERSION: ${{ inputs.nextest-version }}
+        INPUT_FMT: ${{ inputs.fmt }}
+        INPUT_FMT_ALIAS: ${{ inputs.fmt-alias }}
+        INPUT_AUDIT: ${{ inputs.audit }}
+        INPUT_AUDIT_VERSION: ${{ inputs.audit-version }}
+        INPUT_DENY: ${{ inputs.deny }}
+        INPUT_DENY_VERSION: ${{ inputs.deny-version }}
+        INPUT_MACHETE: ${{ inputs.machete }}
+        INPUT_MACHETE_VERSION: ${{ inputs.machete-version }}
+        INPUT_FEATURES: ${{ inputs.features }}
+        INPUT_ALL_FEATURES: ${{ inputs.all-features }}
+        INPUT_NO_DEFAULT_FEATURES: ${{ inputs.no-default-features }}
+        INPUT_NEXTEST_ARGS: ${{ inputs.nextest-args }}
+        INPUT_CLIPPY_TARGETS: ${{ inputs.clippy-targets }}
+      run: |
+        bash "${{ github.action_path }}/run.sh" --validate
+        bash "${{ github.action_path }}/tools.sh"
     # The toolchain, as rust-setup installs it. A composite action cannot call
     # another action of this repository by a relative path (a local `uses:` is
     # resolved in the caller's workspace), so its steps are repeated here and
@@ -217,6 +247,7 @@ runs:
       with:
         toolchain: ${{ inputs.toolchain }}
         components: ${{ inputs.fmt == 'true' && 'clippy,rustfmt' || 'clippy' }}
+        target: ${{ steps.pins.outputs.clippy-targets }}
         build-warnings: deny
         rustflags: ${{ inputs.rustflags }}
         rust-src-dir: ${{ steps.resolve.outputs.src-dir }}
@@ -224,25 +255,6 @@ runs:
         cache: ${{ inputs.cache }}
         cache-on-failure: ${{ inputs.cache-on-failure }}
         cache-save-if: ${{ inputs.save-if }}
-    - id: pins
-      shell: bash
-      env:
-        INPUT_NEXTEST_VERSION: ${{ inputs.nextest-version }}
-        INPUT_FMT: ${{ inputs.fmt }}
-        INPUT_FMT_ALIAS: ${{ inputs.fmt-alias }}
-        INPUT_AUDIT: ${{ inputs.audit }}
-        INPUT_AUDIT_VERSION: ${{ inputs.audit-version }}
-        INPUT_DENY: ${{ inputs.deny }}
-        INPUT_DENY_VERSION: ${{ inputs.deny-version }}
-        INPUT_MACHETE: ${{ inputs.machete }}
-        INPUT_MACHETE_VERSION: ${{ inputs.machete-version }}
-        INPUT_FEATURES: ${{ inputs.features }}
-        INPUT_ALL_FEATURES: ${{ inputs.all-features }}
-        INPUT_NO_DEFAULT_FEATURES: ${{ inputs.no-default-features }}
-        INPUT_NEXTEST_ARGS: ${{ inputs.nextest-args }}
-      run: |
-        bash "${{ github.action_path }}/run.sh" --validate
-        bash "${{ github.action_path }}/tools.sh"
     # `fallback: none`, as in the check actions: a version missing from
     # install-action's manifest fails rather than coming from cargo-binstall
     # with no checksum to check. At least the version cargo-audit/action.yml
@@ -315,6 +327,15 @@ runs:
         INPUT_EXTRA_CLIPPY_ARGS: ${{ inputs.extra-clippy-args }}
         INPUT_FEATURE_SETS: ${{ inputs.clippy-feature-sets }}
       run: bash "${{ github.action_path }}/clippy.sh" --feature-sets
+    - id: clippy-targets
+      if: ${{ !cancelled() && steps.tools.outcome == 'success' && inputs.clippy-targets != '' }}
+      continue-on-error: true
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        INPUT_EXTRA_CLIPPY_ARGS: ${{ inputs.extra-clippy-args }}
+        INPUT_CLIPPY_TARGETS: ${{ inputs.clippy-targets }}
+      run: bash "${{ github.action_path }}/clippy.sh" --targets
     - id: build
       if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
       continue-on-error: true
@@ -354,10 +375,10 @@ runs:
       shell: bash
       env:
         SETUP_OUTCOMES: |
+          pins=${{ steps.pins.outcome }}
           resolve=${{ steps.resolve.outcome }}
           sync=${{ steps.sync.outcome }}
           install=${{ steps.install.outcome }}
-          pins=${{ steps.pins.outcome }}
           tools=${{ steps.tools.outcome }}
         OUTCOMES: |
           fmt=${{ steps.fmt.outcome }}
@@ -367,6 +388,7 @@ runs:
           machete=${{ steps.machete.outcome }}
           clippy=${{ steps.clippy.outcome }}
           clippy-feature-sets=${{ steps.clippy-feature-sets.outcome }}
+          clippy-targets=${{ steps.clippy-targets.outcome }}
           build=${{ steps.build.outcome }}
           nextest=${{ steps.nextest.outcome }}
           doc-tests=${{ steps.doc-tests.outcome }}

@@ -1074,6 +1074,7 @@ a step of its own, in this order:
 | `machete`             | `cargo machete`                                                                                                                                                                      | with `machete: 'true'`            |
 | `clippy`              | `cargo clippy --workspace --all-targets --locked <extra-clippy-args> -- -D warnings`, without `--workspace` when the arguments select packages or already name the workspace (below) | always                            |
 | `clippy-feature-sets` | the same, once per line of `clippy-feature-sets`                                                                                                                                     | when `clippy-feature-sets` is set |
+| `clippy-targets`      | the same, with `--target <triple>`, once per target in `clippy-targets`                                                                                                              | when `clippy-targets` is set      |
 | `build`               | `cargo build --workspace --locked <features>`                                                                                                                                        | always                            |
 | `nextest`             | `cargo nextest run --workspace --locked <features> <nextest-args>`                                                                                                                   | always                            |
 | `doc-tests`           | `cargo test --doc --workspace --locked <features>`                                                                                                                                   | unless `doc-tests: 'false'`       |
@@ -1083,10 +1084,11 @@ a step of its own, in this order:
   failure. The action's last step fails if any check failed, naming them
   (`::error::rust-checks: failed: fmt nextest`), and the `failed-checks` output
   lists them.
-- **A failed setup is `setup`.** Setup is the steps `resolve` (which toolchain),
-  `sync` (bring a toolchain file's channel up to date), `install` (the
-  toolchain, and the cache restore), `pins` (check the tool versions and the
-  fmt-alias, feature and nextest inputs) and `tools` (install them). If one
+- **A failed setup is `setup`.** Setup is the steps `pins` (check the tool
+  versions and the fmt-alias, feature, nextest and clippy-targets inputs),
+  `resolve` (which toolchain), `sync` (bring a toolchain file's channel up to
+  date), `install` (the toolchain, any `clippy-targets`, and the cache restore)
+  and `tools` (install them). If one
   fails, no check runs, the last step fails naming that step
   (`::error::rust-checks: setup failed at its 'install' step, so no check ran`),
   `failed-checks` is `setup`, `setup-step` names the step and `setup-ok` is
@@ -1106,7 +1108,8 @@ a step of its own, in this order:
   pinned `setup-rust-toolchain`, `CARGO_BUILD_WARNINGS=deny`, `rustflags` and
   `rust-cache` keyed by the job, the runner's OS and architecture.
   `tests/rust-checks.sh` fails when the two differ in anything but the lines it
-  lists. `clippy` is always installed, and `rustfmt` with `fmt`.
+  lists. `clippy` is always installed, `rustfmt` with `fmt`, and
+  `clippy-targets` as the toolchain's extra targets.
   `save-if: ${{ github.ref == 'refs/heads/main' }}` saves the cache from `main`
   only, and `cache-on-failure: 'false'` skips saving it from a failed job.
 - **Pinned tools.** cargo-nextest is installed at `nextest-version`, and
@@ -1144,7 +1147,13 @@ a step of its own, in this order:
   (`-p`, `--package`) leaves out `--workspace`, which would otherwise check
   every member: `-p my-cli --features profile` checks `my-cli` alone. So does a
   run whose arguments already name the workspace (`--workspace`, or its alias
-  `--all`), as cargo refuses a second `--workspace`.
+  `--all`), as cargo refuses a second `--workspace`. `clippy-targets` is a
+  comma- or whitespace-separated list of Rust target triples (ASCII letters,
+  digits, `_` or `-`, starting with a letter or digit); each target is installed
+  with the toolchain and checked in one `clippy-targets` step with
+  `--target <triple>` and `extra-clippy-args`, carrying on past a failed target
+  so every failing target is named. Anything else fails setup at its `pins`
+  step.
 - **Features.** `<features>` above is what `features`, `all-features` and
   `no-default-features` select, the same for the doc, build, nextest and
   doc-tests checks, and nothing when they are left empty and `false`. `features`
@@ -1192,32 +1201,33 @@ a step of its own, in this order:
 
 ### Inputs
 
-| Input                 | Default                       | Meaning                                                                   |
-| --------------------- | ----------------------------- | ------------------------------------------------------------------------- |
-| `toolchain`           | `''`                          | Toolchain to install; empty follows the toolchain file, then `stable`.    |
-| `working-directory`   | `.`                           | The workspace root: where every check runs, and the workspace to cache.   |
-| `fmt`                 | `false`                       | Check formatting (installs `rustfmt`).                                    |
-| `fmt-alias`           | `''`                          | A cargo alias the fmt check runs, as `cargo <alias> --check`.             |
-| `doc`                 | `false`                       | Build the docs with `--keep-going`.                                       |
-| `doc-rustdocflags`    | `-D warnings`                 | Added to the job's `RUSTDOCFLAGS` for the doc check; empty adds none.     |
-| `audit`               | `false`                       | Run cargo-audit.                                                          |
-| `audit-version`       | `''`                          | Exact cargo-audit version; empty is the `cargo-audit` action's default.   |
-| `deny`                | `false`                       | Run cargo-deny.                                                           |
-| `deny-version`        | `''`                          | Exact cargo-deny version; empty is the `cargo-deny` action's default.     |
-| `machete`             | `false`                       | Run cargo-machete.                                                        |
-| `machete-version`     | `''`                          | Exact cargo-machete version; empty is the `machete` action's default.     |
-| `features`            | `''`                          | Features for doc, build, nextest and the doc tests, as one `--features`.  |
-| `all-features`        | `false`                       | `--all-features` for doc, build, nextest and the doc tests.               |
-| `no-default-features` | `false`                       | `--no-default-features` for doc, build, nextest and the doc tests.        |
-| `extra-clippy-args`   | `''`                          | Cargo arguments added to every clippy run.                                |
-| `clippy-feature-sets` | `''`                          | One more clippy run per non-blank line, with that line's arguments added. |
-| `doc-tests`           | `true`                        | Run the doc tests.                                                        |
-| `nextest-args`        | `''`                          | Arguments added to `cargo nextest run`, such as `--no-fail-fast`.         |
-| `nextest-version`     | see the action's `action.yml` | Exact cargo-nextest version, `MAJOR.MINOR.PATCH`.                         |
-| `rustflags`           | `''`                          | `RUSTFLAGS`; empty leaves it unset.                                       |
-| `cache`               | `true`                        | Cache cargo with `rust-cache`.                                            |
-| `cache-on-failure`    | `true`                        | `false` does not save the cache from a failed job.                        |
-| `save-if`             | `true`                        | `false` restores the cache and never saves it.                            |
+| Input                 | Default                       | Meaning                                                                                   |
+| --------------------- | ----------------------------- | ----------------------------------------------------------------------------------------- |
+| `toolchain`           | `''`                          | Toolchain to install; empty follows the toolchain file, then `stable`.                    |
+| `working-directory`   | `.`                           | The workspace root: where every check runs, and the workspace to cache.                   |
+| `fmt`                 | `false`                       | Check formatting (installs `rustfmt`).                                                    |
+| `fmt-alias`           | `''`                          | A cargo alias the fmt check runs, as `cargo <alias> --check`.                             |
+| `doc`                 | `false`                       | Build the docs with `--keep-going`.                                                       |
+| `doc-rustdocflags`    | `-D warnings`                 | Added to the job's `RUSTDOCFLAGS` for the doc check; empty adds none.                     |
+| `audit`               | `false`                       | Run cargo-audit.                                                                          |
+| `audit-version`       | `''`                          | Exact cargo-audit version; empty is the `cargo-audit` action's default.                   |
+| `deny`                | `false`                       | Run cargo-deny.                                                                           |
+| `deny-version`        | `''`                          | Exact cargo-deny version; empty is the `cargo-deny` action's default.                     |
+| `machete`             | `false`                       | Run cargo-machete.                                                                        |
+| `machete-version`     | `''`                          | Exact cargo-machete version; empty is the `machete` action's default.                     |
+| `features`            | `''`                          | Features for doc, build, nextest and the doc tests, as one `--features`.                  |
+| `all-features`        | `false`                       | `--all-features` for doc, build, nextest and the doc tests.                               |
+| `no-default-features` | `false`                       | `--no-default-features` for doc, build, nextest and the doc tests.                        |
+| `extra-clippy-args`   | `''`                          | Cargo arguments added to every clippy run.                                                |
+| `clippy-feature-sets` | `''`                          | One more clippy run per non-blank line, with that line's arguments added.                 |
+| `clippy-targets`      | `''`                          | Rust target triples to install and check with `--target`, comma- or whitespace-separated. |
+| `doc-tests`           | `true`                        | Run the doc tests.                                                                        |
+| `nextest-args`        | `''`                          | Arguments added to `cargo nextest run`, such as `--no-fail-fast`.                         |
+| `nextest-version`     | see the action's `action.yml` | Exact cargo-nextest version, `MAJOR.MINOR.PATCH`.                                         |
+| `rustflags`           | `''`                          | `RUSTFLAGS`; empty leaves it unset.                                                       |
+| `cache`               | `true`                        | Cache cargo with `rust-cache`.                                                            |
+| `cache-on-failure`    | `true`                        | `false` does not save the cache from a failed job.                                        |
+| `save-if`             | `true`                        | `false` restores the cache and never saves it.                                            |
 
 ### Outputs
 
@@ -1225,7 +1235,7 @@ a step of its own, in this order:
 | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `setup-ok`      | `true` when every setup step succeeded, else `false`; empty when the action's step was skipped.                                                                                                                                  |
 | `failed-checks` | The checks that failed, space-separated, in the order they ran; `setup` when setup failed and no check ran; empty when every check passed.                                                                                       |
-| `setup-step`    | The setup step that failed (`resolve`, `sync`, `install`, `pins` or `tools`), or `unknown` when the last setup step was skipped with none failed before it, or no setup outcome reached the verdict; empty when setup succeeded. |
+| `setup-step`    | The setup step that failed (`pins`, `resolve`, `sync`, `install` or `tools`), or `unknown` when the last setup step was skipped with none failed before it, or no setup outcome reached the verdict; empty when setup succeeded. |
 
 ```yaml
 checks:
@@ -1250,7 +1260,7 @@ checks:
         deny: ${{ matrix.os == 'ubuntu-latest' }}
         clippy-feature-sets: |
           -p my-cli --features profile
-        cache-on-failure: 'false'
+        cache-on-failure: "false"
         save-if: ${{ github.ref == 'refs/heads/main' }}
     # Runs after a failed check too, but not without a toolchain.
     - name: Platform tests
@@ -1578,7 +1588,7 @@ rehearse-release:
     - uses: actions/checkout@<sha> # vX.Y.Z
     - uses: kryptic-sh/actions/crates-publish@v0.11.1
       with:
-        dry-run: 'true'
+        dry-run: "true"
 ```
 
 `github-release` can be rehearsed the same way by giving `tag` the version about

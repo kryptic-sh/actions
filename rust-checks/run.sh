@@ -16,6 +16,10 @@
 #   INPUT_NO_DEFAULT_FEATURES  `true` passes `--no-default-features`
 #   INPUT_NEXTEST_ARGS         arguments added to `cargo nextest run`, split on
 #                              whitespace with no quoting
+#   INPUT_CLIPPY_TARGETS       Rust target triples separated by commas or
+#                              whitespace; --validate checks them and writes
+#                              `clippy-targets=<t1>,<t2>...` to GITHUB_OUTPUT
+#                              when set
 #
 # The commands, each but fmt's with the feature arguments after `--locked`:
 #   fmt        cargo fmt --all -- --check, or cargo INPUT_FMT_ALIAS --check
@@ -128,8 +132,28 @@ for arg in ${nextest[@]+"${nextest[@]}"}; do
   esac
 done
 
+targets_text=${INPUT_CLIPPY_TARGETS:-}
+targets_text=${targets_text//,/ }
+read -ra clippy_targets <<<"${targets_text//$'\n'/ }"
+target_re="^[${alnum}][${alnum}_-]*\$"
+for target in ${clippy_targets[@]+"${clippy_targets[@]}"}; do
+  if ! [[ "$target" =~ $target_re ]]; then
+    echo "::error::clippy-targets must be Rust target triples (ASCII letters, digits, '_' or '-', starting with a letter or digit) separated by commas or whitespace, not '$target'"
+    exit 1
+  fi
+done
+
 case "$check" in
-  --validate) exit 0 ;;
+  --validate)
+    if [ -n "${GITHUB_OUTPUT:-}" ]; then
+      targets_csv=
+      if [ "${#clippy_targets[@]}" -gt 0 ]; then
+        targets_csv=$(IFS=,; echo "${clippy_targets[*]}")
+      fi
+      echo "clippy-targets=$targets_csv" >>"$GITHUB_OUTPUT"
+    fi
+    exit 0
+    ;;
   # An alias cargo does not know fails as "no such command".
   fmt)
     args=(fmt --all -- --check)

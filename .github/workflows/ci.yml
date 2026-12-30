@@ -1866,6 +1866,7 @@ jobs:
           # A version input over the cargo-deny action's default.
           deny-version: 0.19.7
           clippy-feature-sets: --no-default-features
+          clippy-targets: wasm32-unknown-unknown
           # The fixture's `planted` feature for doc, build, nextest and the doc
           # tests. Clippy does not take it, so the needless `return` it plants is
           # not linted.
@@ -1889,6 +1890,7 @@ jobs:
           # tests nextest ran (its JUnit report, as the fixture configures).
           test -f "$FIXTURE/target/doc/kryptic_actions_fixture_rust_checks/fn.planted.html"
           grep -qF '<testcase name="tests::planted_feature"' "$FIXTURE/target/nextest/default/junit.xml"
+          test -d "$FIXTURE/target/wasm32-unknown-unknown"
           test "$(caller-tool)" = caller-tool
       # A workspace formatted one import per line, checked through its alias.
       - uses: ./rust-checks
@@ -1962,6 +1964,14 @@ jobs:
         with:
           working-directory: ${{ env.FIXTURE }}
           features: planted;rm
+          cache: 'false'
+      # A target triple run.sh refuses, which fails setup at `pins`.
+      - id: badtargets
+        continue-on-error: true
+        uses: ./rust-checks
+        with:
+          working-directory: ${{ env.FIXTURE }}
+          clippy-targets: wasm32-unknown-unknown --bad
           cache: 'false'
       # Every check on, and none may run: the verdict names one that did.
       # 0.0.1 is exact, so the version check passes, and missing from
@@ -2049,6 +2059,10 @@ jobs:
           BADFEATURES_SETUP_OK: ${{ steps.badfeatures.outputs.setup-ok }}
           BADFEATURES_FAILED: ${{ steps.badfeatures.outputs.failed-checks }}
           BADFEATURES_SETUP_STEP: ${{ steps.badfeatures.outputs.setup-step }}
+          BADTARGETS: ${{ steps.badtargets.outcome }}
+          BADTARGETS_SETUP_OK: ${{ steps.badtargets.outputs.setup-ok }}
+          BADTARGETS_FAILED: ${{ steps.badtargets.outputs.failed-checks }}
+          BADTARGETS_SETUP_STEP: ${{ steps.badtargets.outputs.setup-step }}
           BADTOOL: ${{ steps.badtool.outcome }}
           BADTOOL_SETUP_OK: ${{ steps.badtool.outputs.setup-ok }}
           BADTOOL_FAILED: ${{ steps.badtool.outputs.failed-checks }}
@@ -2075,6 +2089,10 @@ jobs:
           test "$BADFEATURES_SETUP_OK" = false
           test "$BADFEATURES_FAILED" = setup
           test "$BADFEATURES_SETUP_STEP" = pins
+          test "$BADTARGETS" = failure
+          test "$BADTARGETS_SETUP_OK" = false
+          test "$BADTARGETS_FAILED" = setup
+          test "$BADTARGETS_SETUP_STEP" = pins
           test "$BADTOOL" = failure
           test "$BADTOOL_SETUP_OK" = false
           test "$BADTOOL_FAILED" = setup
